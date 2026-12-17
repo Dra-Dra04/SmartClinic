@@ -1,9 +1,10 @@
+import { SessionTextInput as TextInput } from '../components/SessionTextInput';
 import React, { useState } from 'react';
 import {
   View,
   Text,
   ScrollView,
-  TextInput,
+  
   TouchableOpacity,
   StyleSheet,
   KeyboardAvoidingView,

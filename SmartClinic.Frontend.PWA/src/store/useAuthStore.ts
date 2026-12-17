@@ -1,6 +1,6 @@
 import { profileService, ProfileRequest, ProfileResponse } from '../services/profileService';
 import { authService, authErrorMessage, CurrentUserDto, RegisterRequest } from '../services/authService';
-import { TOKEN_KEY } from '../services/axiosClient';
+import { TOKEN_KEY, endSession, saveSession } from '../services/axiosClient';
 import { create } from 'zustand';
 import { UserProfile, UserRole, DemoStateId } from '../types';
 import { GUEST_USER, PATIENT_INCOMPLETE, PATIENT_COMPLETED } from '../services/mockData';
@@ -104,7 +104,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
   logout: () => {
     sessionGeneration++;
-    sessionStorage.removeItem(TOKEN_KEY);
+    endSession();
     set({ currentUser: GUEST_USER, activeRole: 'guest', demoStateId: 1,
       profile: null, profileError: null, profileLoading: false,
       isLoading: false, isInitializing: false, error: null, showOnboardingGuardModal: false });
@@ -286,7 +286,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const account = await authService.login(email, password);
       if (generation !== sessionGeneration) return;
-      sessionStorage.setItem(TOKEN_KEY, account.accessToken);
+      saveSession(account);
       const currentUser = fromAccount(account);
       set({ currentUser, activeRole: currentUser.role, activeDoctorId: currentUser.role === 'doctor_imaging' ? 'DOC-02' : 'DOC-01' });
       if (currentUser.role === 'patient') await get().loadProfile();

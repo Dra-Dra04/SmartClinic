@@ -1,3 +1,4 @@
+import { SessionTextInput as TextInput } from '../components/SessionTextInput';
 import { AuthenticatedAvatar } from '../components/AuthenticatedAvatar';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -8,7 +9,7 @@ import {
   View,
   Text,
   TouchableOpacity,
-  TextInput,
+  
   Image,
   StyleSheet,
 } from 'react-native';

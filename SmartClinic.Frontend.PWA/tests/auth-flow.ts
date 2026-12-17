@@ -1,7 +1,7 @@
 import { blockPreviewWrite } from '../src/services/previewMode';
 import assert from 'node:assert/strict';
 import { AxiosError, AxiosHeaders } from 'axios';
-import { axiosClient, AUTH_EXPIRED_EVENT, TOKEN_KEY } from '../src/services/axiosClient';
+import { axiosClient, AUTH_EXPIRED_EVENT, TOKEN_KEY, saveSession } from '../src/services/axiosClient';
 import { useAuthStore } from '../src/store/useAuthStore';
 
 const values = new Map<string, string>();
@@ -34,6 +34,39 @@ axiosClient.defaults.adapter = async config => {
   } else throw new Error(`Unexpected API: ${config.url}`);
   return response;
 };
+async function checkRefresh() {
+  const storage = new Map<string,string>();
+  Object.defineProperty(globalThis, 'localStorage', {value:{
+    getItem:(key:string) => storage.get(key) ?? null, removeItem:(key:string) => storage.delete(key)
+  }});
+  const now = Date.now();
+  const session = {sessionId:'device', accessToken:'old-key', accessTokenExpiresAtUtc:new Date(now-1).toISOString(),
+    idleUntilUtc:new Date(now+600000).toISOString(), expiresAtUtc:new Date(now+3600000).toISOString()};
+  saveSession(session);
+  let rotations = 0, saves = 0;
+  axiosClient.defaults.adapter = async config => {
+    let data;
+    if (config.url === '/auth/refresh') {
+      rotations++;
+      data = {...session, accessToken:'new-key-' + rotations, accessTokenExpiresAtUtc:new Date(now+900000).toISOString()};
+    } else if (config.url === '/test-save') {
+      if (config.headers.Authorization === 'Bearer new-key-1') {
+        throw new AxiosError('Expired', 'ERR_BAD_REQUEST', config, undefined, {status:401, statusText:'', data:null, headers:{},config});
+      }
+      saves++;
+    }
+    return {data,status:200,statusText:'OK',headers:{},config};
+  };
+  await Promise.all([axiosClient.get('/auth/me'),axiosClient.get('/auth/me')]);
+  assert.equal(rotations,1,'concurrent requests share one renewal');
+  await axiosClient.post('/test-save', {notes:'example'});
+  assert.equal(rotations,2);
+  assert.equal(saves,1,'only the accepted save is applied');
+  axiosClient.defaults.adapter = async config => { throw new AxiosError('Offline','ERR_NETWORK',config); };
+  saveSession(session);
+  await assert.rejects(axiosClient.get('/auth/me'));
+  assert.equal(sessionStorage.getItem(TOKEN_KEY),session.accessToken,'offline renewal preserves login');
+}
 async function main() {
   const store = () => useAuthStore.getState();
   await store().initializeAuth();
@@ -97,6 +130,7 @@ async function main() {
   await store().initializeAuth();
   assert.equal(store().activeRole, 'guest');
   assert.equal(sessionStorage.getItem(TOKEN_KEY), null);
+  await checkRefresh();
   console.log('PASS: registration, login, profile save, session restore, demo isolation, network error, doctor role, expired session');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

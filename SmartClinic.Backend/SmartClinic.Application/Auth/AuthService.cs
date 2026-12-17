@@ -45,7 +45,7 @@ public sealed class AuthService(IUserRepository users, IUnitOfWork unitOfWork,
         return AuthResult<RegisterResponse>.Success(new(user.Id, user.Email, user.Role));
     }
 
-    public async Task<AuthResult<LoginResponse>> LoginAsync(LoginRequest request, CancellationToken ct = default)
+    public async Task<AuthResult<LoginResponse>> LoginAsync(LoginRequest request, CancellationToken ct = default, Guid? sessionId = null)
     {
         const string message = "Email hoặc mật khẩu không đúng.";
         var email = NormalizeEmail(request.Email);
@@ -62,7 +62,7 @@ public sealed class AuthService(IUserRepository users, IUnitOfWork unitOfWork,
             user.PasswordHash = passwords.Hash(user, request.Password);
             await unitOfWork.SaveChangesAsync(ct);
         }
-        var token = tokens.CreateAccessToken(user);
+        var token = tokens.CreateAccessToken(user, sessionId);
         return AuthResult<LoginResponse>.Success(new(user.Id, user.Email, user.Role, token.Value, token.ExpiresAtUtc, user.DoctorProfile?.Specialty?.WorkspaceType));
     }
 

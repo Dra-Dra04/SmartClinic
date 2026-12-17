@@ -57,6 +57,17 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             }
 
             var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
+            var sid = context.Principal?.FindFirst("sid")?.Value;
+            if (sid != null)
+            {
+                var now = DateTime.UtcNow;
+                if (!Guid.TryParse(sid, out var id) || !await db.RefreshTokens.AnyAsync(s => s.Id == id &&
+                    s.UserId == userId && s.IdleUntilUtc > now && s.ExpiresAt > now, context.HttpContext.RequestAborted))
+                {
+                    context.Fail("Session expired.");
+                    return;
+                }
+            }
             var account = await db.Users.AsNoTracking().Where(u => u.Id == userId)
                 .Select(u => new { u.IsActive, u.Role, u.SessionVersion })
                 .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
@@ -126,7 +137,7 @@ builder.Services.AddCors(options =>
     options.AddPolicy("Frontend", policy =>
         policy.WithOrigins("http://localhost:3000")
               .AllowAnyHeader()
-              .AllowAnyMethod());
+              .AllowAnyMethod().AllowCredentials());
 });
 var app = builder.Build();
 app.UseExceptionHandler();

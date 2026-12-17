@@ -1,5 +1,5 @@
 import { StaffAppointmentsPage } from './components/workspace/StaffAppointmentsPage';
-import { AUTH_EXPIRED_EVENT } from './services/axiosClient';
+import { AUTH_EXPIRED_EVENT, watchSession } from './services/axiosClient';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -22,14 +22,16 @@ import { DoctorsDirectoryTemplate } from './components/portal/templates/DoctorsD
 import { PricingServicesTemplate } from './components/portal/templates/PricingServicesTemplate';
 import { AuthModal } from './components/portal/AuthModal';
 import { ReceptionistDesk } from './components/workspace/ReceptionistDesk';
-import { DoctorWorkspace } from './components/workspace/DoctorWorkspace';
+import { ServiceInbox } from './components/workspace/ReferralWorkflow';
+import { ConsultationWorkspace, DoctorWorkspace } from './components/workspace/DoctorWorkspace';
 import { AdminWorkspace } from './components/workspace/AdminWorkspace';
 import { OnboardingGuardModal } from './components/modals/OnboardingGuardModal';
-import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { SPECIALTIES_DATA } from './services/mockData';
 import { Doctor, Specialty } from './types';
 
 export default function App() {
+  const [sessionNotice, setSessionNotice] = useState('');
+  useEffect(() => watchSession(setSessionNotice), []);
   const { activeRole, isDemo, isInitializing, initializeAuth, logout, enterDemo, exitDemo, isLoading, profileLoading, error } = useAuthStore();
   useEffect(() => {
     void initializeAuth();
@@ -71,6 +73,7 @@ export default function App() {
   return (
     <div className={`${isPortalMode ? 'min-h-screen' : 'h-dvh overflow-hidden'} flex flex-col font-sans antialiased text-slate-800 bg-white`}>
       {/* 1. DEMO ROLE SWITCHER BAR (Sticky at topmost edge for exam grading & demonstration) */}
+      {sessionNotice && <div role="status" className="bg-amber-50 p-2 text-center">{sessionNotice}</div>}
       {isDemo && <div className="bg-slate-900 text-white p-3 text-sm flex flex-wrap gap-4 items-center">
         <span>{isDemo ? 'CHẾ ĐỘ DEMO — dữ liệu giả, thao tác không lưu vào máy chủ' : 'CHẾ ĐỘ THẬT — đăng nhập và hồ sơ lưu trên máy chủ; danh mục công khai còn là dữ liệu mẫu'}</span>
         <button disabled={isLoading || profileLoading} className="underline" onClick={() => { setIsAuthModalOpen(false); setPortalNav('home'); if (isDemo) void exitDemo(); else enterDemo(); }}>{isDemo ? 'Quay về chế độ thật' : 'Mở chế độ demo'}</button>
@@ -78,8 +81,6 @@ export default function App() {
       {isDemo && <DemoRoleSwitcherBar />}
       {!isDemo && error && <div role="alert" className="p-3 bg-red-50">{error} <button className="underline" onClick={() => void initializeAuth()}>Thử lại kết nối</button></div>}
 
-      {/* 2. PWA Offline Indicator */}
-      <OfflineIndicator />
 
       {/* 3. STRICT LAYOUT ISOLATION ROUTING */}
       {isPortalMode ? (
@@ -172,7 +173,7 @@ export default function App() {
 
           {/* Clinical Doctor Workspace (DOC-01 Primary & DOC-02 Imaging) */}
           {(activeRole === 'doctor_primary' || activeRole === 'doctor_imaging') && (
-            <DoctorWorkspace />
+            !isDemo && activeRole === 'doctor_primary' ? <ConsultationWorkspace /> : !isDemo && activeRole === 'doctor_imaging' ? <ServiceInbox /> : <DoctorWorkspace />
           )}
 
           {/* Admin Workspace (HIS Dashboard Analytics, RAG Knowledge Base, Master Data, Audit Logs with Diff) */}

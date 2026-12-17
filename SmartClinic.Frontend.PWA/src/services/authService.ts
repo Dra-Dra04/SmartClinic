@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { axiosClient } from './axiosClient';
+import { axiosClient, type SessionInfo } from './axiosClient';
 
 export interface CurrentUserDto {
   doctorWorkspace?: 'Consultation' | 'ClinicalService' | null;
@@ -7,7 +7,7 @@ export interface CurrentUserDto {
   email: string;
   role: 'Patient' | 'Doctor' | 'Admin' | 'Receptionist';
 }
-export interface LoginResponse extends CurrentUserDto {
+export interface LoginResponse extends CurrentUserDto, SessionInfo {
   accessToken: string;
   accessTokenExpiresAtUtc: string;
 }
@@ -37,6 +37,7 @@ export function authErrorMessage(error: unknown): string {
     const messages = Object.values(problem.errors).flat().filter(value => typeof value === 'string');
     if (messages.length) return messages.join(' ');
   }
+  if (error.response.status < 500 && typeof problem?.message === 'string' && problem.message.trim()) return problem.message;
   if (typeof problem?.title === 'string') return problem.title;
   if (error.response.status === 401) return 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.';
   return 'Máy chủ chưa xử lý được yêu cầu. Vui lòng thử lại.';

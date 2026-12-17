@@ -7,10 +7,10 @@
   cấp JWT có sub/email/role/jti, mặc định hết hạn sau 15 phút.
 - GET /api/auth/me: lấy ID từ token đã được xác thực rồi đọc tài khoản hiện tại.
 - Policy AdminOnly, DoctorOnly, PatientOnly; giới hạn tổng register/login 10 request/IP/phút.
-- Chưa có refresh/logout phía server, xác minh email, quên mật khẩu hay API tạo bác sĩ/admin.
-  Entity RefreshToken hiện tại chưa được sử dụng. Khi access token hết hạn, đăng nhập lại.
-  Xóa token ở client không thu hồi token; thay role cũng không vô hiệu token đã cấp.
-  Quyền trên từng lịch hẹn/hồ sơ phải được kiểm tra trong các use case tương ứng.
+- Mọi vai trò dùng cùng một phiên theo thiết bị. JWT mặc định 15 phút, phiên hết hạn sau 15 phút không thao tác hoặc tối đa 8 giờ.
+- Chạy `database/20261217_auth_sessions.sql` trên cơ sở dữ liệu của API trước khi triển khai. JWT cũ tiếp tục dùng được đến khi hết hạn. Người dùng đăng nhập lại một lần để có phiên mới.
+- Web dùng cookie HTTPS HttpOnly, native lưu refresh token trong SecureStore. POST `/api/auth/activity` ghi nhận thao tác. POST `/api/auth/refresh` xoay token và POST `/api/auth/logout` thu hồi phiên. Hai endpoint sau nhận sessionId và header X-Session-Client (web hoặc native). Với native, gửi thêm refreshToken trong JSON.
+- Các yêu cầu API thông thường và việc xoay token không gia hạn thời gian không hoạt động.
 
 ## Đọc code theo thứ tự
 1. Application/Auth/RegisterRequest.cs: dữ liệu client gửi, không có Role.

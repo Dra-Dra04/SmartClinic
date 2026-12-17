@@ -1,4 +1,4 @@
-﻿param([string]$Server='DESKTOP-I03QOJG',[string]$SourceDatabase='SmartClinic')
+﻿param([string]$Server='DESKTOP-I03QOJG',[string]$SourceDatabase='SmartClinic',[string]$ApiDll='.tmp-plan/specialty-build/SmartClinic.API.dll')
 $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $testDb='SmartClinicClinicTest_'+[guid]::NewGuid().ToString('N')
@@ -59,7 +59,7 @@ try{
  $env:ASPNETCORE_ENVIRONMENT='Development';$env:MobileDevelopment__AllowHttp='true';$env:ASPNETCORE_URLS='http://localhost:5300'
  $env:Jwt__SigningKey=$key;$env:Jwt__Issuer='ClinicTest';$env:Jwt__Audience='ClinicTest'
  $env:ConnectionStrings__DefaultConnection="Server=$Server;Database=$testDb;Integrated Security=True;TrustServerCertificate=True"
- $process=Start-Process dotnet -ArgumentList (Join-Path $root '.tmp-plan/specialty-build/SmartClinic.API.dll') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $out 'server.log') -RedirectStandardError (Join-Path $out 'error.log')
+ $process=Start-Process dotnet -ArgumentList (Join-Path $root $ApiDll) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $out 'server.log') -RedirectStandardError (Join-Path $out 'error.log')
  for($i=0;$i-lt 40;$i++){try{Invoke-WebRequest http://localhost:5300/api/clinic/departments -TimeoutSec 1|Out-Null;break}catch{Start-Sleep -Milliseconds 250}}
  $at=Token $admin 'Admin';$pt=Token $patient 'Patient';$ot=Token $other 'Patient'
  $null=Call GET '../admin/specialties' 401
@@ -165,6 +165,37 @@ try{
  $null=Call DELETE "admin/schedules/$($created.id)" 204 $null $at
  $history=Call GET "admin/schedules/$($created.id)/appointments" 200 $null $at
  if(@($history).Count-ne 2){throw 'Cancelled schedule lost appointment history'}
+
+ $monday=[datetime]::UtcNow.Date.AddDays(56)
+ while($monday.DayOfWeek -ne 'Monday'){$monday=$monday.AddDays(1)}
+ $plan=@{doctorId=$doctor;monday=$monday.ToString('yyyy-MM-dd');weeks=2;shifts=@(0,11);slotMinutes=30;room='Week test'}
+ $batch=Call POST admin/schedules/weekly 200 $plan $at
+ if($batch.count -ne 4){throw 'Expected four weekly shifts'}
+ $saturday=$monday.AddDays(5).ToString('yyyy-MM-dd')
+ $afternoon=Call GET "doctors/$doctor/slots?date=$saturday" 200
+ if($afternoon.Count -ne 8){throw 'Saturday afternoon must have eight bookable slots'}
+ $plan.shifts=@(1,11)
+ $null=Call POST admin/schedules/weekly 409 $plan $at
+ $morning=Call GET "doctors/$doctor/slots?date=$($plan.monday)" 200
+ if($morning.Count -ne 6){throw 'Weekly conflict partly applied'}
+ $null=Call POST appointments 200 @{timeSlotId=$afternoon[0].id} $pt
+ $all=Call GET admin/schedules 200 $null $at
+ $sat=$all | Where-Object { $_.room -eq 'Week test' -and $_.booked -eq 1 }
+ $null=Call DELETE "admin/schedules/$($sat.id)?closeBookings=true" 204 $null $at
+ $dates=Call GET "doctors/$doctor/available-dates" 200
+ if($dates -contains $saturday -or $dates -notcontains $monday.AddDays(12).ToString('yyyy-MM-dd')){throw 'Leave affected wrong dates'}
+ $visits=Call GET "admin/schedules/$($sat.id)/appointments" 200 $null $at
+ if($visits.Count -ne 1){throw 'Closing shift lost booked patient'}
+
+ $replacement=Call POST admin/schedules 200 $schedule $at
+ $null=Call PUT "admin/schedules/$($free.id)/reopen" 409 $null $at
+ $null=Call PUT "admin/schedules/$($sat.id)/reopen" 403 $null $pt
+ $null=Call PUT "admin/schedules/$($sat.id)/reopen" 204 $null $at
+ $null=Call PUT "admin/schedules/$($sat.id)/reopen" 204 $null $at
+ $restored=Call GET "doctors/$doctor/slots?date=$saturday" 200
+ if($restored.Count -ne 7 -or $restored[0].id -ne $afternoon[1].id){throw 'Reopen failed to preserve slots and booking'}
+ $after=Call GET "admin/schedules/$($sat.id)/appointments" 200 $null $at
+ if($after.Count -ne 1 -or $after[0].id -ne $visits[0].id){throw 'Reopen changed appointment history'}
 
  $null=Call GET admin/schedules 200 $null $at
  $null=Call GET admin/doctors 200 $null $at

@@ -1,5 +1,6 @@
+import { SessionTextInput as TextInput } from '../components/SessionTextInput';
 import React, { useState, useEffect } from 'react';
-import { Modal, View, Text, Image, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { Modal, View, Text, Image,  TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme/colors';
 import { useMobileApp } from '../context/MobileAppContext';

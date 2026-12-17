@@ -13,5 +13,9 @@ public partial class RefreshToken
 
     public DateTime ExpiresAt { get; set; }
 
+    public DateTime? IdleUntilUtc { get; set; }
+    public Guid? AccountVersion { get; set; }
+    public string? Role { get; set; }
+
     public virtual User User { get; set; } = null!;
 }

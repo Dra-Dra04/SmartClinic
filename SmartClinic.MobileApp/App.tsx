@@ -21,7 +21,7 @@ import { AIChatScreen } from './src/screens/AIChatScreen';
 import { MobileTabName } from './src/types';
 
 const MainMobileShell: React.FC = () => {
-  const { activeTab, setActiveTab, requestStartBooking } = useMobileApp();
+  const { activeTab, setActiveTab, requestStartBooking, recordActivity, sessionNotice } = useMobileApp();
 
   const isChatOpen = activeTab === 'ai-chat';
   useEffect(() => {
@@ -46,7 +46,8 @@ const MainMobileShell: React.FC = () => {
   ];
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} onTouchStart={recordActivity} onAccessibilityTap={recordActivity}>
+      {!!sessionNotice && <Text accessibilityRole="alert">{sessionNotice}</Text>}
       <StatusBar barStyle="light-content" backgroundColor="#0f172a" />
 
       {/* 2. Vùng hiển thị các Màn hình */}

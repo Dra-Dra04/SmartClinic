@@ -1,9 +1,15 @@
+import { ReferralJourney } from './ReferralWorkflow';
+import { authErrorMessage } from '../../services/authService';
+import { ClinicalServiceWorkspace } from './ClinicalServiceWorkspace';
+import { axiosClient } from '../../services/axiosClient';
+import { clinicTime } from '../../services/clinicService';
+import { DoctorResultsInbox, DoctorVisitHistory } from './DoctorResultsInbox';
 import { blockPreviewWrite } from '../../services/previewMode';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useClinicStore } from '../../store/useClinicStore';
 import { CLINICAL_SERVICES_CATALOG, MEDICINES_CATALOG, SPECIALTIES_DATA } from '../../services/mockData';
-import { PrescriptionItem, ClinicalOrder } from '../../types';
+import { PrescriptionItem } from '../../types';
 import { 
   Stethoscope, 
   Scan, 
@@ -25,8 +31,98 @@ import {
   QrCode
 } from 'lucide-react';
 
+interface ConsultationVisit {
+  id: string; fullName: string | null; symptom: string | null; startTime: string; status: string;
+  dob: string | null; gender: string | null; address: string | null; phoneNumber: string | null;
+  records: { diagnosis: string; clinicalNotes: string | null; prescription: string | null }[];
+}
+
+export function ConsultationWorkspace() {
+  const [date, setDate] = useState(() => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10));
+  const [visits, setVisits] = useState<ConsultationVisit[]>([]);
+  const [selected, setSelected] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const visit = visits.find(item => item.id === selected);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    if (!date) { setLoading(false); return; }
+    axiosClient.get<ConsultationVisit[]>('/clinic/doctor/visits', { params: { date }, signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setVisits(data); })
+      .catch(() => { if (!controller.signal.aborted) setMessage('Không tải được danh sách. Hãy thử tải lại.'); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [revision, date]);
+
+  async function complete(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!visit || saving) return;
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    setSaving(true);
+    setMessage('');
+    try {
+      await axiosClient.put('/clinic/doctor/visits/' + visit.id + '/conclusion', fields);
+      setVisits(items => items.map(item => item.id === visit.id ? { ...item, status: 'Completed' } : item));
+      setMessage('Đã lưu bệnh án và hoàn tất lượt khám.');
+      setRevision(value => value + 1);
+    } catch (error) {
+      setMessage(authErrorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className="space-y-4 rounded-2xl border bg-white p-5">
+    <h1 className="text-xl font-bold">Bàn khám bệnh án</h1>
+    <button className="text-sky-700 underline" disabled={saving || loading} onClick={() => { setMessage(''); setRevision(value => value + 1); }}>Tải lại danh sách</button>
+    <p role="status">{loading ? 'Đang tải lượt khám…' : message}</p>
+    <label className="block">Ngày khám
+      <input type="date" className="ml-3 rounded border p-2" value={date} disabled={saving}
+        onChange={e => { setDate(e.target.value); setVisits([]); setSelected(''); setMessage(''); }} />
+    </label>
+    <ul aria-label="Lịch khám được phân công" className="space-y-2">
+      {visits.map(item => <li key={item.id}>
+        <button type="button" aria-pressed={selected === item.id} disabled={saving}
+          className={`flex w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border px-3 py-2 text-left ${selected === item.id ? 'border-sky-600 bg-sky-50' : ''}`}
+          onClick={() => { setSelected(item.id); setMessage(''); }}>
+          <strong>{clinicTime(item.startTime)}</strong><span>{item.fullName || 'Chưa có họ tên'}</span>
+          <span className="ml-auto">{item.status === 'Confirmed' ? 'Đã xác nhận · Chưa check-in' : item.status === 'Completed' ? 'Đã check-in · Hoàn tất' : 'Đã check-in'}</span>
+        </button>
+      </li>)}
+    </ul>
+    {!loading && !message && !visits.length && <p>{date ? 'Chưa có lịch khám đã xác nhận hoặc tiếp nhận trong ngày.' : 'Chọn ngày để xem lịch khám.'}</p>}
+    {visit && <div key={visit.id} className="space-y-3">
+      <p>Lý do khám: {visit.symptom || 'Chưa ghi nhận'}</p>
+      <details className="rounded-lg border p-3">
+        <summary className="cursor-pointer font-semibold text-sky-700">Xem thông tin bệnh nhân</summary>
+        <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+          {Object.entries({ 'Họ tên': visit.fullName, 'Ngày sinh': visit.dob?.slice(0, 10).split('-').reverse().join('/'),
+            'Giới tính': visit.gender, 'Điện thoại': visit.phoneNumber, 'Địa chỉ': visit.address }).map(([label, value]) =>
+            <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd>{value || 'Chưa cập nhật'}</dd></div>)}
+        </dl>
+      </details>
+      {visit.status !== 'Confirmed' && <ReferralJourney visitId={visit.id} writable={visit.status === 'CheckedIn'} />}
+      {visit.records.map((record, index) => <article key={index} className="space-y-2 whitespace-pre-wrap rounded border p-4">
+        <p>{record.clinicalNotes}</p><p>Chẩn đoán: {record.diagnosis}</p>
+        {record.prescription && <p>Đơn thuốc: {record.prescription}</p>}
+      </article>)}
+      {visit.status === 'CheckedIn' && !visit.records.length && <form onSubmit={complete}>
+        <fieldset disabled={saving || loading} className="space-y-3">
+          {([['history','Bệnh sử'], ['findings','Kết quả khám'], ['diagnosis','Chẩn đoán'], ['prescription','Đơn thuốc (nếu có)']] as const).map(([name, label]) =>
+            <label key={name} className="block">{label}<textarea name={name} required={name !== 'prescription'} maxLength={name === 'diagnosis' ? 500 : 4000} className="mt-1 block w-full rounded border p-2" /></label>)}
+          <button className="rounded bg-sky-700 px-4 py-2 text-white">{saving ? 'Đang lưu…' : 'Lưu bệnh án và hoàn tất lượt khám'}</button>
+        </fieldset>
+      </form>}
+    </div>}
+  </section>;
+}
+
 export const DoctorWorkspace: React.FC = () => {
-  const { activeDoctorId, setActiveDoctorId } = useAuthStore();
+  const { activeDoctorId, isDemo } = useAuthStore();
   const { 
     visits, 
     selectedPatientVisitId, 
@@ -37,16 +133,17 @@ export const DoctorWorkspace: React.FC = () => {
     createPrescription, 
     editCompletedEmrOrPrescription, 
     createDepartmentReferral,
-    acceptClinicalOrder, 
-    submitSubclinicalResult 
   } = useClinicStore();
 
   // Active patient for DOC-01
   const selectedVisit = visits.find((v) => v.id === selectedPatientVisitId) || visits[0];
 
   // DOC-01 Sub-tabs: 1. Vitals/Clinical, 2. Clinical Orders, 3. Prescription & Conclusion
-  const [doc1SubTab, setDoc1SubTab] = useState<'vitals' | 'orders' | 'prescription'>('vitals');
+  const [doc1SubTab, setDoc1SubTab] = useState<'vitals' | 'orders' | 'prescription' | 'results' | 'history'>('vitals');
   
+  const [showQueue, setShowQueue] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+  const [showProgress, setShowProgress] = useState(false);
   // Left Column Queue Tab for DOC-01: 'waiting' | 'subclinical' | 'results_ready'
   const [queueTab, setQueueTab] = useState<'waiting' | 'subclinical' | 'results_ready'>('waiting');
 
@@ -106,13 +203,6 @@ export const DoctorWorkspace: React.FC = () => {
   const [showReferralModal, setShowReferralModal] = useState(false);
   const [refDept, setRefDept] = useState('Khoa Nội Thần Kinh');
   const [refReason, setRefReason] = useState('Khám kết hợp đau đầu và mất ngủ mạn tính');
-
-  // DOC-02 Imaging Form State
-  const allSubclinicalOrders = visits.flatMap(v => v.emr?.clinicalOrders || []);
-  const [selectedImagingOrderId, setSelectedImagingOrderId] = useState<string>(allSubclinicalOrders[0]?.id || 'ord_xray_01');
-  const [findingsText, setFindingsText] = useState('Hai phế trường sáng đều, không thấy tổn thương thâm nhiễm nhu mô phổi. Cung sườn bình thường, bóng tim không to, chỉ số tim/lồng ngực < 0.5.');
-  const [imagingConclusion, setImagingConclusion] = useState('Hình ảnh tim phổi thẳng hiện chưa phát hiện bất thường rõ rệt.');
-  const [sampleXrayUrl, setSampleXrayUrl] = useState('https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=700&q=80');
 
   // Handlers for DOC-01
   const handleSaveVitals = () => {
@@ -190,9 +280,20 @@ export const DoctorWorkspace: React.FC = () => {
   const subclinicalVisits = doc1Visits.filter(v => v.status === 'AWAITING_SUBCLINICAL');
   const resultsReadyVisits = doc1Visits.filter(v => v.status === 'RESULTS_READY');
 
+  useEffect(() => {
+    if (!selectedVisit) return;
+    const v = selectedVisit.emr?.vitalSigns;
+    setVitals({heightCm:v?.heightCm || 0,weightKg:v?.weightKg || 0,pulseBpm:v?.pulseBpm || 0,systolicBp:v?.systolicBp || 0,diastolicBp:v?.diastolicBp || 0,temperatureC:v?.temperatureC || 0,spo2Percent:v?.spo2Percent || 0});
+    setPrelimDiagnosis(selectedVisit.emr?.preliminaryDiagnosis || '');
+    setIcd10(selectedVisit.emr?.icd10Code || ''); setConclusion(selectedVisit.emr?.conclusion || '');
+    setRxItems(selectedVisit.emr?.prescription?.items || []); setRxAdvice(selectedVisit.emr?.prescription?.doctorAdvice || '');
+    setShowProfile(false); setShowProgress(false);
+  }, [selectedVisit?.id]);
   return (
-    <div className="space-y-6 text-xs animate-in fade-in">
+    <div className="space-y-5 text-xs animate-in fade-in">
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-xl font-bold">{activeDoctorId === 'DOC-01' ? 'Bàn khám bệnh án' : 'Bàn cận lâm sàng'}</h1><p className="mt-1 text-slate-500">Không gian khám và theo dõi kết quả liên khoa</p></div>{activeDoctorId === 'DOC-01' && <button aria-expanded={showQueue} onClick={() => setShowQueue(!showQueue)} className="rounded-xl border bg-white px-4 py-2 font-semibold text-sky-700">{showQueue ? 'Ẩn danh sách' : 'Danh sách bệnh nhân'} · {doc1Visits.length}</button>}</div>
       
+      <p className="text-xs text-slate-400">Chưa kết nối API bệnh án · Các thay đổi giao diện chưa lưu vào hồ sơ thật.</p>
       {/* =========================================================================
           NGỮ CẢNH 5A: BÁC SĨ KHÁM CHÍNH (DOC-01 - BS.CKII Nguyễn Minh Tuấn)
          ========================================================================= */}
@@ -200,7 +301,7 @@ export const DoctorWorkspace: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           
           {/* CỘT TRÁI (30% MÀN HÌNH - 4 COLS): HÀNG CHỜ CÁ NHÂN CỦA DOC-01 */}
-          <div className="lg:col-span-4 space-y-4">
+          {showQueue && <div className="lg:col-span-3 space-y-4">
             <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-2xs space-y-3">
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <div>
@@ -260,7 +361,7 @@ export const DoctorWorkspace: React.FC = () => {
                       }`}
                     >
                       <div className="flex items-center justify-between mb-1">
-                        <span className="font-black font-mono text-[#005a8b] text-sm">{v.visitCode}</span>
+                        <span className="whitespace-nowrap shrink-0 font-black font-mono text-[#005a8b] text-sm">{v.visitCode}</span>
                         <span className="text-[10px] text-slate-400">{v.checkInTime}</span>
                       </div>
                       <h4 className="font-bold text-slate-900 text-sm">{v.patientName}</h4>
@@ -270,7 +371,7 @@ export const DoctorWorkspace: React.FC = () => {
                       {hasResults && (
                         <div className="mt-2 flex items-center gap-1 px-2 py-0.5 bg-purple-100 text-purple-900 rounded-lg text-[10px] font-bold animate-pulse">
                           <Sparkles className="w-3 h-3 text-purple-600" />
-                          <span>Khoa CĐHA (DOC-02) vừa trả kết quả!</span>
+                          <span>Có kết quả mới từ khoa thực hiện</span>
                         </div>
                       )}
                     </div>
@@ -278,27 +379,27 @@ export const DoctorWorkspace: React.FC = () => {
                 })}
               </div>
             </div>
-          </div>
+          </div>}
 
           {/* CỘT PHẢI (70% MÀN HÌNH - 8 COLS): KHÔNG GIAN BỆNH ÁN EMR CỦA CA ĐANG CHỌN */}
-          <div className="lg:col-span-8 space-y-4">
+          <div className={`${showQueue ? 'lg:col-span-9' : 'lg:col-span-12'} min-w-0 space-y-4`}>
             {selectedVisit ? (
               <div className="space-y-4">
                 
                 {/* Header thông tin bệnh nhân + DỊ ỨNG ĐỎ NỔI BẬT */}
                 <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-blue-100 text-[#005a8b] flex items-center justify-center font-black text-lg">
+                    <div className="min-w-[76px] shrink-0 whitespace-nowrap px-3 h-12 rounded-2xl bg-blue-100 text-[#005a8b] flex items-center justify-center font-black text-lg">
                       {selectedVisit.visitCode}
                     </div>
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-base font-extrabold text-slate-900">{selectedVisit.patientName}</h2>
                         <span className="text-xs text-slate-500">
                           ({selectedVisit.patientGender}, sinh {selectedVisit.patientDob})
                         </span>
                         <span className="text-xs font-bold text-[#005a8b] bg-blue-50 px-2 py-0.5 rounded">
-                          Nhóm máu: {selectedVisit.bloodType || 'O+'}
+                          Nhóm máu: {selectedVisit.bloodType || 'Chưa ghi nhận'}
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">SĐT: {selectedVisit.patientPhone} • Vào khám: {selectedVisit.checkInTime}</p>
@@ -308,45 +409,21 @@ export const DoctorWorkspace: React.FC = () => {
                   {/* Red Allergy Warning Box */}
                   {selectedVisit.patientAllergies && selectedVisit.patientAllergies.length > 0 && (
                     <div className="p-2.5 bg-red-50 border-2 border-red-400 rounded-2xl flex items-center gap-2 text-red-900 text-xs font-bold shadow-2xs">
-                      <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 animate-bounce" />
+                      <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 " />
                       <span>TIỀN SỬ DỊ ỨNG: {selectedVisit.patientAllergies.join(', ')}</span>
                     </div>
                   )}
                 </div>
 
-                {/* Sub-tabs switch */}
-                <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
-                  <button
-                    onClick={() => setDoc1SubTab('vitals')}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-                      doc1SubTab === 'vitals' ? 'bg-[#0084c7] text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Activity className="w-4 h-4" />
-                    <span>Sub-tab 1: Chỉ số Sinh tồn & Khám lâm sàng</span>
-                  </button>
+                <div className="flex flex-wrap gap-2"><button aria-expanded={showProfile} onClick={() => setShowProfile(!showProfile)} className="rounded-xl border bg-white px-4 py-2 text-sky-700">Hồ sơ bệnh nhân {showProfile ? '−' : '+'}</button><button aria-expanded={showProgress} onClick={() => setShowProgress(!showProgress)} className="rounded-xl border bg-white px-4 py-2 text-sky-700">Tiến trình lượt khám {showProgress ? '−' : '+'}</button></div>
+                {showProfile && <section className="grid gap-4 rounded-2xl border bg-white p-5 sm:grid-cols-2"><div><h3 className="font-bold">Thông tin bệnh nhân</h3><p className="mt-2">Mã: {selectedVisit.patientId}</p><p>SĐT: {selectedVisit.patientPhone}</p><p>Ngày sinh: {selectedVisit.patientDob}</p></div><div><h3 className="font-bold">Tiền sử & Bệnh sử</h3><p className="mt-2">{selectedVisit.emr?.medicalHistory || 'Chưa ghi nhận tiền sử'}</p><p>{selectedVisit.emr?.presentIllness || 'Chưa ghi nhận bệnh sử'}</p></div></section>}
+                {showProgress && <section className="rounded-2xl border bg-white p-5"><h3 className="mb-3 font-bold">Tiến trình đã ghi nhận</h3><ol className="space-y-3 border-l-2 border-sky-100 pl-4"><li>Tiếp nhận: {selectedVisit.checkInTime}</li>{selectedVisit.emr?.clinicalOrders.map(o => <li key={o.id}><b>{o.serviceName}</b><p className="text-slate-500">{o.targetDepartment} · {o.status === 'COMPLETED' ? 'Đã trả kết quả' : o.status === 'IN_PROGRESS' ? 'Đang thực hiện' : 'Chờ tiếp nhận'} · {o.completedAt || o.orderedAt}</p></li>)}</ol></section>}
+                <nav aria-label="Nội dung bệnh án" className="sticky top-0 z-10 flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-xs">
+                  {([{id:'vitals',label:'Khám bệnh'},{id:'orders',label:`Chỉ định (${selectedVisit.emr?.clinicalOrders.length || 0})`},{id:'results',label:`Kết quả (${selectedVisit.emr?.clinicalOrders.filter(o=>o.status==='COMPLETED').length || 0})`},{id:'prescription',label:'Kết luận & Điều trị'},{id:'history',label:'Lịch sử'}] as const).map(tab=><button key={tab.id} aria-current={doc1SubTab===tab.id?'page':undefined} className={`rounded-xl px-4 py-2 text-xs font-semibold ${doc1SubTab===tab.id?'bg-sky-600 text-white':'text-slate-600 hover:bg-slate-50'}`} onClick={()=>setDoc1SubTab(tab.id)}>{tab.label}</button>)}
+                </nav>
 
-                  <button
-                    onClick={() => setDoc1SubTab('orders')}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-                      doc1SubTab === 'orders' ? 'bg-[#0084c7] text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Scan className="w-4 h-4" />
-                    <span>Sub-tab 2: Chỉ định Cận lâm sàng ({selectedVisit.emr?.clinicalOrders?.length || 0})</span>
-                  </button>
-
-                  <button
-                    onClick={() => setDoc1SubTab('prescription')}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-                      doc1SubTab === 'prescription' ? 'bg-[#0084c7] text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Pill className="w-4 h-4" />
-                    <span>Sub-tab 3: Kết luận & Kê đơn thuốc</span>
-                  </button>
-                </div>
-
+                {doc1SubTab === 'results' && <DoctorResultsInbox key={selectedVisit.id} orders={selectedVisit.emr?.clinicalOrders || []} />}
+                {doc1SubTab === 'history' && <DoctorVisitHistory visits={visits} patientId={selectedVisit.patientId} currentId={selectedVisit.id} />}
                 {/* SUB-TAB 1: VITAL SIGNS & CLINICAL EXAM */}
                 {doc1SubTab === 'vitals' && (
                   <div className="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-2xs space-y-5">
@@ -497,7 +574,7 @@ export const DoctorWorkspace: React.FC = () => {
                           Phiếu Chỉ Định Cận Lâm Sàng Liên Khoa
                         </h3>
                         <p className="text-[11px] text-slate-500">
-                          Gửi yêu cầu chụp chiếu/xét nghiệm sang Khoa CĐHA (DOC-02) hoặc Khoa Hóa sinh
+                          Chọn dịch vụ và khoa thực hiện để phát hành chỉ định.
                         </p>
                       </div>
 
@@ -532,7 +609,7 @@ export const DoctorWorkspace: React.FC = () => {
                                 ? 'bg-sky-100 text-sky-800'
                                 : 'bg-amber-100 text-amber-800'
                             }`}>
-                              {ord.status === 'COMPLETED' ? 'Đã có kết quả' : ord.status === 'IN_PROGRESS' ? 'BS. Lê Hoàng đang thực hiện' : 'Đang chờ tại khoa'}
+                              {ord.status === 'COMPLETED' ? 'Đã có kết quả' : ord.status === 'IN_PROGRESS' ? 'Đang thực hiện' : 'Đang chờ tại khoa'}
                             </span>
                           </div>
 
@@ -541,17 +618,7 @@ export const DoctorWorkspace: React.FC = () => {
                           </p>
                           <p className="text-slate-500 italic">Lý do lâm sàng: {ord.clinicalReason}</p>
 
-                          {/* Completed Subclinical Result Display */}
-                          {ord.status === 'COMPLETED' && (
-                            <div className="mt-3 p-3 bg-white rounded-xl border border-blue-300 space-y-2">
-                              <div className="flex items-center justify-between text-[#005a8b] font-bold">
-                                <span>Kết quả từ BS. Lê Hoàng (DOC-02):</span>
-                                <span className="text-[10px] text-slate-400">{ord.completedAt}</span>
-                              </div>
-                              <p className="text-slate-700"><strong>Mô tả hình ảnh:</strong> {ord.findingsDescription}</p>
-                              <p className="text-[#005a8b] font-bold"><strong>Kết luận CĐHA:</strong> {ord.conclusion}</p>
-                            </div>
-                          )}
+                          {ord.status === 'COMPLETED' && <button className="text-sky-700 font-semibold" onClick={() => setDoc1SubTab('results')}>Mở trong hộp thư kết quả →</button>}
                         </div>
                       ))}
                     </div>
@@ -695,149 +762,7 @@ export const DoctorWorkspace: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* =========================================================================
-           NGỮ CẢNH 5B: BÁC SĨ CẬN LÂM SÀNG (DOC-02 - TS.BS Lê Hoàng Khoa CĐHA)
-           ========================================================================= */
-        <div className="space-y-6">
-          <div className="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-2xs space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Hàng Chờ Phiếu Chỉ Định Cận Lâm Sàng (Khoa Chẩn đoán hình ảnh)
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  Bác sĩ thực hiện: TS.BS Lê Hoàng (DOC-02) • Phòng X-Quang 204
-                </p>
-              </div>
-              <span className="font-mono font-bold text-purple-800 bg-purple-100 px-3 py-1 rounded-full text-xs">
-                {allSubclinicalOrders.length} phiếu chỉ định
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {allSubclinicalOrders.map((ord) => {
-                const isSelected = ord.id === selectedImagingOrderId;
-
-                return (
-                  <div
-                    key={ord.id}
-                    onClick={() => setSelectedImagingOrderId(ord.id)}
-                    className={`p-4 rounded-2xl border cursor-pointer transition ${
-                      isSelected
-                        ? 'border-purple-500 bg-purple-50/70 ring-1 ring-purple-300 shadow-xs'
-                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-mono font-bold text-purple-800 bg-purple-100 px-2 py-0.5 rounded text-[11px]">
-                        {ord.orderCode}
-                      </span>
-                      <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
-                        ord.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' : ord.status === 'IN_PROGRESS' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        {ord.status === 'COMPLETED' ? 'Đã trả KQ' : ord.status === 'IN_PROGRESS' ? 'Đang thực hiện' : 'Chờ chụp'}
-                      </span>
-                    </div>
-
-                    <h4 className="font-bold text-slate-900 text-xs">{ord.serviceName}</h4>
-                    <p className="text-slate-600 mt-1">Bệnh nhân: <strong>{ord.patientName}</strong></p>
-                    <p className="text-slate-500 mt-0.5">BS chỉ định: {ord.orderingDoctorName}</p>
-                    <p className="text-slate-500 italic mt-0.5">Lý do: {ord.clinicalReason}</p>
-
-                    {ord.status === 'ORDERED' && (
-                      <div className="mt-3 pt-2 border-t border-slate-200 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (blockPreviewWrite()) return;
-                            acceptClinicalOrder(ord.id, 'DOC-02', 'TS.BS Lê Hoàng');
-                            alert('Đã tiếp nhận thực hiện phiếu chỉ định!');
-                          }}
-                          className="px-3 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-bold text-[11px]"
-                        >
-                          Tiếp nhận thực hiện (Gán DOC-02)
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Form Nhập kết quả & Mô tả hình ảnh */}
-          <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-2xs space-y-6">
-            <div className="pb-3 border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-900">
-                Nhập Kết Quả & Mô Tả Hình Ảnh Cận Lâm Sàng
-              </h3>
-              <p className="text-xs text-slate-500">
-                Sau khi bấm Hoàn tất, kết quả lập tức được trả về BS. Nguyễn Minh Tuấn (DOC-01) kèm đèn báo tím nhấp nháy!
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Photo */}
-              <div className="space-y-3">
-                <span className="block font-bold text-slate-700 text-xs">Ảnh Chụp X-Quang Kỹ Thuật Số (DR)</span>
-                <div className="relative aspect-4/3 rounded-2xl overflow-hidden border-2 border-slate-200 bg-slate-900">
-                  <img
-                    src={sampleXrayUrl}
-                    alt="X-Quang"
-                    className="w-full h-full object-cover opacity-90"
-                  />
-                  <div className="absolute bottom-2 left-2 right-2 p-2 bg-black/60 backdrop-blur-xs rounded-xl text-white text-[10px] flex justify-between">
-                    <span>Phòng X-Quang 204</span>
-                    <span>DR Sensor 3000x3000px</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Text Description & Conclusion */}
-              <div className="space-y-4">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Mô tả tổn thương hình ảnh *</label>
-                  <textarea
-                    rows={4}
-                    value={findingsText}
-                    onChange={(e) => setFindingsText(e.target.value)}
-                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Kết luận chẩn đoán hình ảnh *</label>
-                  <textarea
-                    rows={2}
-                    value={imagingConclusion}
-                    onChange={(e) => setImagingConclusion(e.target.value)}
-                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (blockPreviewWrite()) return;
-                    submitSubclinicalResult(
-                      selectedImagingOrderId,
-                      sampleXrayUrl,
-                      findingsText,
-                      imagingConclusion,
-                      'TS.BS Lê Hoàng'
-                    );
-                    alert('Đã hoàn tất kết luận và trả kết quả về BS. Tuấn (DOC-01)! Bây giờ bạn có thể bấm chuyển sang BS. Tuấn để thấy đèn báo kết quả.');
-                  }}
-                  className="w-full py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl shadow-md transition active:scale-95 flex items-center justify-center gap-2"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>Hoàn tất & Trả kết quả về BS. Tuấn (DOC-01)</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <ClinicalServiceWorkspace />
       )}
 
       {/* MODAL: TẠO PHIẾU CHỈ ĐỊNH CẬN LÂM SÀNG */}

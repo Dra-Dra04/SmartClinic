@@ -198,7 +198,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({ children, onOp
           {/* Right Status Badges */}
           <div className="flex items-center gap-3 text-xs">
             <div className="text-slate-500 text-[11px]">
-              Phòng khám: <strong>{isDoctor ? (activeDoctorId === 'DOC-01' ? 'P.102 Tiêu hóa' : 'P.204 CĐHA') : 'Khu vực Tiếp đón'}</strong>
+              {isDoctor && !isDemo ? currentUser?.fullName : <>Phòng khám: <strong>{isDoctor ? (activeDoctorId === 'DOC-01' ? 'P.102 Tiêu hóa' : 'P.204 CĐHA') : 'Khu vực Tiếp đón'}</strong></>}
             </div>
           </div>
 

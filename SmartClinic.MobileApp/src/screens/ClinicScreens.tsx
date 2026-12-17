@@ -1,6 +1,8 @@
+import { SessionTextInput as TextInput } from '../components/SessionTextInput';
 import { AppointmentActions } from '../components/AppointmentActions';
+import { ReferralJourney } from '../components/ReferralJourney';
 import React, { useEffect, useState } from 'react';
-import { ScrollView, View, Text, TextInput, TouchableOpacity, Image, StyleSheet, ActivityIndicator, RefreshControl, AppState } from 'react-native';
+import { ScrollView, View, Text,  TouchableOpacity, Image, StyleSheet, ActivityIndicator, RefreshControl, AppState } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useMobileApp } from '../context/MobileAppContext';
 import { loadDoctors, loadSlots, bookSlot, loadAppointments, doctorPhoto, clinicTime, type ClinicDoctor, type ClinicSlot, type ClinicAppointment } from '../api/clinic';
@@ -52,6 +54,7 @@ export function ClinicVisitsScreen() {
          <View style={s.visitDoctorRow}><View style={s.visitAvatar}><Ionicons name="person-outline" size={25} color="#0084c7"/></View><View style={{flex:1,gap:5}}><Text style={s.visitDoctorName}>{a.doctorName}</Text><Text style={s.visitDepartment}>{a.departmentName||'Chưa có thông tin khoa'}</Text></View></View>
          <View style={s.visitTimeRow}><Ionicons name="time-outline" size={19} color="#0084c7"/><Text style={s.visitTimeText}>{slotHour(a.startTime)}</Text><Text style={s.visitTimeCaption}>Giờ khám · Giờ Việt Nam</Text></View>
          {!!a.symptom&&<View style={s.visitReason}><Text style={s.visitReasonLabel}>Lý do khám</Text><Text style={s.visitReasonText}>{a.symptom}</Text></View>}
+         {accessToken && a.status === 'CheckedIn' && <ReferralJourney visitId={a.id} token={accessToken} />}
          {accessToken&&<AppointmentActions appointment={a} token={accessToken} onSaved={()=>setRevision(x=>x+1)}/>}
        </View>;
      })}

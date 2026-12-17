@@ -1,5 +1,6 @@
+import { SessionTextInput as TextInput } from '../components/SessionTextInput';
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, Text,  TouchableOpacity, Modal, ScrollView, ActivityIndicator, StyleSheet } from 'react-native';
 import { request } from '../api/client';
 import { loadSlots, clinicTime, type ClinicAppointment, type ClinicSlot } from '../api/clinic';
 

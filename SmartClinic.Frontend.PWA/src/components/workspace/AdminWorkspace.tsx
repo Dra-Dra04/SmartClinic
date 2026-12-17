@@ -2137,7 +2137,7 @@ export const AdminWorkspace: React.FC = () => {
 
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
-                  Số CCCD / Định danh (Tùy chọn)
+                  Số CCCD / Định danh
                 </label>
                 <input
                   type="text"

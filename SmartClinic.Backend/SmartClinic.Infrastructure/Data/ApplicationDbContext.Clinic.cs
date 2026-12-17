@@ -6,6 +6,7 @@ namespace SmartClinic.Infrastructure.Data;
 public partial class ApplicationDbContext
 {
     public DbSet<Department> Departments => Set<Department>();
+    public DbSet<ExamReferral> ExamReferrals => Set<ExamReferral>();
     public DbSet<DoctorSchedule> DoctorSchedules => Set<DoctorSchedule>();
 
     partial void OnModelCreatingPartial(ModelBuilder modelBuilder)

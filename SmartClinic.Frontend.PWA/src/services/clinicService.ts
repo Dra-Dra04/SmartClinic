@@ -18,6 +18,7 @@ export const clinicService = {
   schedules: async () => (await api.get<Schedule[]>('/clinic/admin/schedules')).data,
   createSchedule: (data: {doctorId:string;startTime:string;endTime:string;slotMinutes:number;room:string}) => api.post('/clinic/admin/schedules',data),
   removeSchedule: (id: string) => api.delete('/clinic/admin/schedules/'+id),
+  availableDates: async (id: string) => (await api.get<string[]>('/clinic/doctors/'+id+'/available-dates')).data,
   slots: async (id: string,date:string) => (await api.get<Slot[]>('/clinic/doctors/'+id+'/slots',{params:{date}})).data,
   book: (timeSlotId:string,symptom:string) => api.post('/clinic/appointments',{timeSlotId,symptom}),
   appointments: async () => (await api.get<ClinicAppointment[]>('/clinic/appointments')).data,

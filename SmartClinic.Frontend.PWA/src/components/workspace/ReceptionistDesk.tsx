@@ -229,7 +229,7 @@ export const ReceptionistDesk: React.FC = () => {
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/90 shadow-2xs space-y-6">
           <div className="pb-3 border-b border-slate-100">
             <h3 className="text-base font-bold text-slate-900">
-              Tiếp Đón Khách Vãng Lai & Đăng Ký Khám Hộ (Walk-in Form)
+              Tiếp Đón
             </h3>
             <p className="text-xs text-slate-500">
               Form 2 cột tiếp nhận bệnh nhân đến trực tiếp tại quầy hoặc gọi điện thoại đến phòng khám

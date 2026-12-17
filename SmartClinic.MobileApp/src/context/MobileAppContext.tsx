@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform, AppState } from 'react-native';
-import { ApiError, request } from '../api/client';
+import { ApiError, request, useSessionTokens } from '../api/client';
 import { getPatient, savePatient, patientAvatarSource } from '../api/patient';
 import { listArticles } from '../api/articles';
 import { loadDoctors, loadDepartments, doctorPhoto } from '../api/clinic';
@@ -59,6 +59,8 @@ interface MobileAppContextValue {
   articlesError: string;
   articlesHasMore: boolean;
   loadArticles: (reset?: boolean) => Promise<void>;
+  recordActivity: () => void;
+  sessionNotice: string;
   logoutToGuest: () => void;
 
   isOnboardingGateOpen: boolean;
@@ -76,6 +78,15 @@ interface MobileAppContextValue {
   cancelAppointment: (aptId: string) => void;
 }
 
+interface MobileSession {
+  accessToken: string; accessTokenExpiresAtUtc: string;
+  sessionId?: string; refreshToken?: string; idleUntilUtc?: string; expiresAtUtc?: string;
+}
+const nativeHeaders = { 'X-Session-Client': 'native' };
+function deadline(session: MobileSession) {
+  return Math.min(Date.parse(session.idleUntilUtc || session.accessTokenExpiresAtUtc),
+    Date.parse(session.expiresAtUtc || session.accessTokenExpiresAtUtc));
+}
 const MobileAppContext = createContext<MobileAppContextValue | undefined>(undefined);
 
 export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -123,7 +134,12 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState('');
   const epoch = useRef(0);
-  const sessionRef = useRef<{ accessToken: string; accessTokenExpiresAtUtc: string }>();
+  const sessionRef = useRef<MobileSession>();
+  const refreshing = useRef<Promise<string>>();
+  const previousTokens = useRef(new Set<string>());
+  const lastActivity = useRef(0);
+  const pendingActivity = useRef(false);
+  const [sessionNotice, setSessionNotice] = useState('');
   const persistence = useRef(Promise.resolve());
   const persist = (value: string | null) => {
     const operation = persistence.current.catch(() => {}).then(async () => {
@@ -136,6 +152,10 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
   const resetSession = (message = '') => {
     epoch.current++;
+    refreshing.current = undefined;
+    previousTokens.current.clear();
+    pendingActivity.current = false;
+    setSessionNotice('');
     sessionRef.current = undefined;
     setToken(undefined);
     setCurrentUser(GUEST_USER);
@@ -149,7 +169,11 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setSessionError(message);
     void persist(null).catch(() => setSessionError('Không xóa được phiên đã lưu. Vui lòng thử đăng xuất lại.'));
   };
-  const logoutToGuest = () => { resetSession(); setActiveTab('home'); };
+  const logoutToGuest = () => {
+    const session = sessionRef.current;
+    if (session?.refreshToken) void request('/api/auth/logout', {method:'POST', headers:nativeHeaders,
+      body:JSON.stringify({sessionId:session.sessionId, refreshToken:session.refreshToken})}).catch(() => {});
+    resetSession(); setActiveTab('home'); };
   const acceptProfile = (user: UserProfile) => {
     setCurrentUser(user);
     setDemoMode(user.isProfileCompleted ? 'patient_completed' : 'patient_incomplete');
@@ -157,7 +181,7 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const authorized = async <T,>(operation: (accessToken: string) => Promise<T>): Promise<T> => {
     const session = sessionRef.current;
     const version = epoch.current;
-    if (!session || Date.parse(session.accessTokenExpiresAtUtc) <= Date.now()) {
+    if (!session || deadline(session) <= Date.now()) {
       resetSession('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
       throw new Error('Vui lòng đăng nhập lại.');
     }
@@ -196,24 +220,69 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (version === epoch.current) setSessionError(error instanceof Error ? error.message : 'Không tải được hồ sơ.');
     } finally { if (version === epoch.current) setSessionLoading(false); }
   };
-  useEffect(() => { void retrySession(); }, []);
+  const keepToken = async (token: string, retry: boolean) => {
+    const session = sessionRef.current;
+    if (!session) return token;
+    if (session.accessToken !== token && !previousTokens.current.has(token)) throw new Error('Phiên đăng nhập đã thay đổi.');
+    if (deadline(session) <= Date.now()) {
+      resetSession('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
+      throw new ApiError(401, 'Phiên đã hết hạn.');
+    }
+    if (!session.refreshToken || ((!retry || token !== session.accessToken) &&
+        Date.parse(session.accessTokenExpiresAtUtc) > Date.now() + 60_000)) return session.accessToken;
+    if (refreshing.current) return refreshing.current;
+    const version = epoch.current;
+    const task = request<MobileSession>('/api/auth/refresh', {method:'POST', headers:nativeHeaders,
+      body:JSON.stringify({sessionId:session.sessionId, refreshToken:session.refreshToken})}).then(async next => {
+      if (epoch.current !== version) {
+        await request('/api/auth/logout', {method:'POST', headers:nativeHeaders,
+          body:JSON.stringify({sessionId:next.sessionId, refreshToken:next.refreshToken})});
+        throw new Error('Phiên đăng nhập đã thay đổi.');
+      }
+      previousTokens.current.add(session.accessToken);
+      sessionRef.current = next;
+      setToken(next.accessToken);
+      await persist(JSON.stringify(next));
+      return next.accessToken;
+    }).catch(error => {
+      if (epoch.current === version && error instanceof ApiError && error.status === 401) resetSession(error.message);
+      throw error;
+    }).finally(() => { if (epoch.current === version) refreshing.current = undefined; });
+    refreshing.current = task;
+    return task;
+  };
+  const check = () => {
+    const session = sessionRef.current;
+    if (!session) return;
+    const remaining = deadline(session) - Date.now();
+    if (remaining <= 0) { resetSession('Phiên đã hết hạn. Vui lòng đăng nhập lại.'); return; }
+    setSessionNotice(remaining < 60_000 ? 'Phiên đăng nhập sẽ hết hạn trong vòng một phút.' : '');
+    if (!session.sessionId || !pendingActivity.current || Date.now() - lastActivity.current < 15_000) return;
+    lastActivity.current = Date.now();
+    pendingActivity.current = false;
+    void request<{idleUntilUtc:string}>('/api/auth/activity', {method:'POST'}, session.accessToken).then(data => {
+      const latest = sessionRef.current;
+      if (latest && latest.sessionId === session.sessionId) {
+        latest.idleUntilUtc = data.idleUntilUtc;
+        void persist(JSON.stringify(latest)).catch(() => {});
+      }
+    }).catch(() => {});
+  };
+  const recordActivity = () => { if (sessionRef.current) { pendingActivity.current = true; check(); } };
   useEffect(() => {
-    const check = () => {
-      const session = sessionRef.current;
-      if (session && Date.parse(session.accessTokenExpiresAtUtc) <= Date.now())
-        resetSession('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
-    };
-    const timer = setInterval(check, 15000);
+    useSessionTokens(keepToken);
+    void retrySession();
+    const timer = setInterval(check, 5_000);
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') check(); });
-    return () => { clearInterval(timer); subscription.remove(); };
+    return () => { useSessionTokens(); clearInterval(timer); subscription.remove(); };
   }, []);
   const login = async (email: string, password: string) => {
     const version = ++epoch.current;
     // Stop a failed restore's old expiry timer from cancelling this login attempt.
     sessionRef.current = undefined;
     setSessionLoading(false);
-    const result = await request<{ role: string; accessToken: string; accessTokenExpiresAtUtc: string }>('/api/auth/login', {
-      method: 'POST', body: JSON.stringify({ email: email.trim(), password }),
+    const result = await request<MobileSession & {role:string}>('/api/auth/login', {
+      method: 'POST', headers:nativeHeaders, body: JSON.stringify({ email: email.trim(), password }),
     });
     if (!result.accessToken || !Number.isFinite(Date.parse(result.accessTokenExpiresAtUtc)))
       throw new Error('Máy chủ trả về phiên đăng nhập không hợp lệ.');
@@ -222,7 +291,7 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (identity.role !== 'Patient') throw new Error('Tài khoản không có quyền bệnh nhân.');
     const user = await getPatient(result.accessToken);
     if (version !== epoch.current) return;
-    await persist(JSON.stringify({ accessToken: result.accessToken, accessTokenExpiresAtUtc: result.accessTokenExpiresAtUtc }));
+    await persist(JSON.stringify(result));
     if (version !== epoch.current) return;
     sessionRef.current = result;
     setToken(result.accessToken); acceptProfile(user); setSessionError(''); setSessionLoading(false);
@@ -352,7 +421,7 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         closeAuthModal,
         login, register, sessionLoading, sessionError, retrySession, avatarSource, uploadAvatar,
         articlesLoading, articlesError, articlesHasMore, loadArticles,
-        logoutToGuest,
+        logoutToGuest, recordActivity, sessionNotice,
         isOnboardingGateOpen,
         setIsOnboardingGateOpen,
         updateUserProfile,

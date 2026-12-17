@@ -111,7 +111,7 @@ export function AccountManagementDialog({ account, onClose, onSaved }: {
           </label>}
           </div>
           {!account && <>
-            <label className="block">Số CCCD / Định danh (Tùy chọn)
+            <label className="block">Số CCCD / Định danh
               <input name="identityNumber" inputMode="numeric" pattern="[0-9]{12}" maxLength={12} placeholder="12 số căn cước gắn chip" className={field} />
             </label>
             <label className="block">Mật khẩu <span className="text-red-600">*</span>

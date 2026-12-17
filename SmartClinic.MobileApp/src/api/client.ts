@@ -7,7 +7,19 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+type TokenResolver = (token: string, retry: boolean) => Promise<string>;
+let resolveToken: TokenResolver | undefined;
+export function useSessionTokens(resolver?: TokenResolver) { resolveToken = resolver; }
 export async function request<T>(path: string, options: RequestInit = {}, token?: string): Promise<T> {
+  if (!token || !resolveToken) return send<T>(path, options, token);
+  const key = await resolveToken(token, false);
+  try { return await send<T>(path, options, key); }
+  catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) throw error;
+    return send<T>(path, options, await resolveToken(key, true));
+  }
+}
+async function send<T>(path: string, options: RequestInit = {}, token?: string): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20000);
   try {
