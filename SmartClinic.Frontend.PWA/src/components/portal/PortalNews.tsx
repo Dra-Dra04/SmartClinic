@@ -1,6 +1,7 @@
+import { PortalDialog } from './PortalDialog';
 import { ArticleBody } from '../common/ArticleBody';
 import { useEffect, useState } from 'react';
-import { ChevronRight, X } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { ArticleCover } from '../common/ArticleCover';
 import { articleService, formatArticleDate } from '../../services/articleService';
 import type { PublicArticle } from '../../services/articleService';
@@ -74,13 +75,7 @@ function ArticleReader({ article, onClose }: { article: PublicArticle; onClose: 
     return () => request.abort();
   }, [article.slug]);
 
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-    <section role="dialog" aria-modal="true" aria-label={article.title}
-      className="max-h-[85vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
-      <div className="flex items-start justify-between gap-4">
-        <h3 className="text-xl font-bold">{detail?.title ?? article.title}</h3>
-        <button type="button" aria-label="Đóng bài viết" onClick={onClose} className="rounded-full bg-slate-100 p-2"><X className="size-4" /></button>
-      </div>
+  return <PortalDialog title={detail?.title ?? article.title} closeLabel="Đóng bài viết" onClose={onClose}>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       {!error && !detail && <p role="status" className="text-sm">Đang tải bài viết…</p>}
       {detail && <>
@@ -90,6 +85,5 @@ function ArticleReader({ article, onClose }: { article: PublicArticle; onClose: 
         <p className="text-sm font-semibold">{detail.summary}</p>
         <ArticleBody text={detail.contentText} slug={detail.slug} />
       </>}
-    </section>
-  </div>;
+  </PortalDialog>;
 }

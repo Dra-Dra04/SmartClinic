@@ -10,6 +10,9 @@ export class ApiError extends Error {
 type TokenResolver = (token: string, retry: boolean) => Promise<string>;
 let resolveToken: TokenResolver | undefined;
 export function useSessionTokens(resolver?: TokenResolver) { resolveToken = resolver; }
+export async function downloadToken(token:string) {
+  return resolveToken ? resolveToken(token,false) : token;
+}
 export async function request<T>(path: string, options: RequestInit = {}, token?: string): Promise<T> {
   if (!token || !resolveToken) return send<T>(path, options, token);
   const key = await resolveToken(token, false);

@@ -3,7 +3,7 @@ export interface ClinicDoctor {
  id:string;fullName:string;departmentId:number;departmentName:string;title:string;position:string;bio:string;expertise:string;education:string;workHistory:string;certificates:string;consultationFee:number;hasPhoto:boolean;acceptingBookings:boolean;isFeatured:boolean;
 }
 export interface ClinicSlot {id:string;startTime:string;endTime:string;room:string}
-export interface ClinicAppointment { doctorId: string; id:string;doctorName:string;departmentName:string;startTime:string;status:string;symptom:string}
+export interface ClinicAppointment { room?: string | null; doctorId: string; id:string;doctorName:string;departmentName:string;startTime:string;status:string;symptom:string}
 export const doctorPhoto=(id:string)=>`${API_URL}/api/clinic/doctors/${id}/photo`;
 export const loadDoctors=()=>request<ClinicDoctor[]>('/api/clinic/doctors');
 export const loadDepartments=()=>request<{id:number;code:string;name:string}[]>('/api/clinic/departments');

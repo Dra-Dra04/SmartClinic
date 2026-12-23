@@ -15,4 +15,16 @@ public class ExamReferral
     public string? AssigneeName { get; set; }
     public string? Room { get; set; }
     public string? Result { get; set; }
+    public ICollection<ExamReferralFile> Files { get; set; } = new List<ExamReferralFile>();
+}
+
+public class ExamReferralFile
+{
+    public Guid Id { get; set; }
+    public Guid ReferralId { get; set; }
+    public ExamReferral Referral { get; set; } = null!;
+    public string Name { get; set; } = "";
+    public string ContentType { get; set; } = "";
+    public int Size { get; set; }
+    public byte[] Content { get; set; } = [];
 }

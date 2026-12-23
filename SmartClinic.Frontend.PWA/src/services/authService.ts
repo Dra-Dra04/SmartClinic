@@ -2,6 +2,8 @@ import axios from 'axios';
 import { axiosClient, type SessionInfo } from './axiosClient';
 
 export interface CurrentUserDto {
+  fullName?: string | null;
+  hasPhoto?: boolean;
   doctorWorkspace?: 'Consultation' | 'ClinicalService' | null;
   userId: string;
   email: string;

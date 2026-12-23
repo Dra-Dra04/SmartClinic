@@ -1,4 +1,6 @@
 import { StaffAppointmentsPage } from './StaffAppointmentsPage';
+import { AdminClinicalServicesPage } from './AdminClinicalServicesPage';
+import { RoomOverview, ServiceUsage } from './ClinicReports';
 import { AdminSchedulesPage } from './AdminSchedulesPage';
 import React, { useEffect, useState } from 'react';
 import { AdminArticlesPage } from './AdminArticlesPage';
@@ -454,7 +456,7 @@ export const AdminWorkspace: React.FC = () => {
   const formatVnd = (num: number) => num.toLocaleString('vi-VN') + ' đ';
 
   return (
-    <div className={['departments', 'doctors', 'schedules', 'user_management', 'news_management', 'rag_kb', 'master_data', 'audit_logs', 'appointments'].includes(currentWorkspaceNav) ? 'flex h-full min-h-0 flex-col' : 'space-y-6'}>
+    <div className={['departments', 'doctors', 'services', 'schedules', 'user_management', 'news_management', 'rag_kb', 'master_data', 'audit_logs', 'appointments'].includes(currentWorkspaceNav) ? 'flex h-full min-h-0 flex-col' : 'space-y-6'}>
 
       {/* =========================================================================
           TAB 1: ANALYTICS HIS DASHBOARD
@@ -911,6 +913,9 @@ export const AdminWorkspace: React.FC = () => {
             setAccountsRevision(value => value + 1);
           }} />}
       {currentWorkspaceNav === 'news_management' && !isDemo && <AdminArticlesPage />}
+      {!isDemo && currentWorkspaceNav === 'services' && <AdminClinicalServicesPage />}
+      {!isDemo && currentWorkspaceNav === 'rooms' && <RoomOverview />}
+      {!isDemo && currentWorkspaceNav === 'usage' && <ServiceUsage />}
       {!isDemo && (currentWorkspaceNav === 'departments' || currentWorkspaceNav === 'doctors' || currentWorkspaceNav === 'schedules') && (currentWorkspaceNav === 'schedules' ? <AdminSchedulesPage /> : <AdminClinicPage mode={currentWorkspaceNav} />)}
       {currentWorkspaceNav === 'news_management' && isDemo && (
         <div className="management-page">

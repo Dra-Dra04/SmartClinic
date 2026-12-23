@@ -1,4 +1,5 @@
-import { RefreshCw } from 'lucide-react';
+import { PatientResults, tabs, visitTab } from './VisitResults';
+import { CalendarClock, MapPin, RefreshCw } from 'lucide-react';
 import { ReferralJourney } from '../workspace/ReferralWorkflow';
 import { AppointmentActions } from './AppointmentActions';
 import { useEffect, useState } from 'react';
@@ -38,9 +39,58 @@ export function ClinicBooking({doctorId,onLogin,isGuest}:{doctorId?:string;onLog
     <label className="block">Lý do khám<textarea className={field} maxLength={2000} value={symptom} onChange={e=>setSymptom(e.target.value)}/></label><button disabled={busy||!slot} className="bg-[#0084c7] text-white rounded-xl px-6 py-3 disabled:opacity-50" onClick={()=>void submit()}>{busy?'Đang đặt lịch…':isGuest?'Đăng nhập để đặt lịch':'Xác nhận đặt lịch'}</button>
   </div>;
 }
+const visitStatuses: Record<string, [string, string]> = {
+  Pending: ['Chờ xác nhận', 'bg-amber-50 text-amber-800 ring-amber-200'],
+  Confirmed: ['Đã xác nhận', 'bg-teal-50 text-teal-800 ring-teal-200'],
+  Rejected: ['Đã từ chối', 'bg-red-50 text-red-700 ring-red-200'],
+  Declined: ['Đã từ chối', 'bg-red-50 text-red-700 ring-red-200'],
+  Cancelled: ['Đã hủy', 'bg-rose-50 text-rose-700 ring-rose-200'],
+  CheckedIn: ['Đã tiếp nhận', 'bg-cyan-50 text-cyan-800 ring-cyan-200'],
+  InProgress: ['Đang khám', 'bg-blue-50 text-blue-700 ring-blue-200'],
+  AwaitingCLS: ['Cận lâm sàng', 'bg-violet-50 text-violet-700 ring-violet-200'],
+  WaitingReturn: ['Chờ khám lại', 'bg-orange-50 text-orange-800 ring-orange-200'],
+  Resumed: ['Đang khám lại', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
+  Completed: ['Hoàn tất', 'bg-emerald-50 text-emerald-800 ring-emerald-200'],
+  NoShow: ['Không đến', 'bg-slate-100 text-slate-700 ring-slate-200'],
+};
+
 export function ClinicAppointments() {
+  const [tab,setTab]=useState<number>();
   useEffect(()=>{const refresh=()=>setRevision(x=>x+1);window.addEventListener('focus',refresh);return()=>window.removeEventListener('focus',refresh);},[]);
   const [items,setItems]=useState<ClinicAppointment[]>([]),[error,setError]=useState(''),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0);
-  useEffect(()=>{let live=true;setLoading(true);api.appointments().then(d=>{if(live){setItems(d);setError('');}}).catch(e=>{if(live)setError(authErrorMessage(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[revision]);
-  return <section className="min-h-[50vh] space-y-5 pb-16 sm:pb-24"><header className="flex items-center justify-between gap-4"><h1 className="text-2xl font-bold text-sky-700">Lịch khám của tôi</h1><button type="button" disabled={loading} aria-label="Tải lại lịch khám" title="Tải lại lịch khám" className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-sky-100 bg-sky-50 text-sky-700 transition hover:bg-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50" onClick={()=>setRevision(x=>x+1)}><RefreshCw aria-hidden="true" className={`size-4 ${loading?'animate-spin':''}`} /></button></header>{error&&<p role="alert" className="text-red-600">{error} <button onClick={()=>setRevision(x=>x+1)}>Thử lại</button></p>}{loading?<p>Đang tải…</p>:items.length===0?<p>Bạn chưa có lịch hẹn.</p>:items.map(a=><article key={a.id} className="border border-slate-200 rounded-xl p-5 space-y-2"><h2 className="font-bold">{a.doctorName} · {a.departmentName}</h2><p>{clinicTime(a.startTime)}</p><span className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${a.status==='Confirmed'?'border-emerald-200 bg-emerald-50 text-emerald-700':['Rejected','Declined','Cancelled'].includes(a.status)?'border-red-200 bg-red-50 text-red-700':'border-slate-200 bg-slate-100 text-slate-600'}`}>{({Pending:'Chờ xác nhận',Confirmed:'Đã xác nhận',Rejected:'Đã từ chối',Declined:'Đã từ chối',Cancelled:'Đã hủy',CheckedIn:'Đã tiếp nhận',InProgress:'Đang khám',Completed:'Hoàn tất',NoShow:'Không đến'} as Record<string,string>)[a.status]??a.status}</span><p>{a.symptom}</p>{a.status === 'CheckedIn' && <ReferralJourney visitId={a.id} />}<AppointmentActions appointment={a} onSaved={()=>setRevision(x=>x+1)}/></article>)}</section>;
+  useEffect(()=>{let live=true;setLoading(true);const load=()=>api.appointments().then(d=>{if(live){setItems(d);setError('');}}).catch(e=>{if(live)setError(authErrorMessage(e));}).finally(()=>{if(live)setLoading(false);});void load();const timer=setInterval(load,10000);return()=>{live=false;clearInterval(timer);};},[revision]);
+  const active=tab ?? (items.some(a=>visitTab(a.status)===1) ? 1 :
+    items.length && items.every(a=>visitTab(a.status)===2) ? 2 : 0);
+  const visible=items.filter(a=>visitTab(a.status)===active);
+  return <section className="min-h-[50vh] space-y-5 pb-16 sm:pb-24"><header className="flex items-center justify-between gap-4"><h1 className="text-2xl font-bold text-sky-700">Lịch khám của tôi</h1><button type="button" disabled={loading} aria-label="Tải lại lịch khám" title="Tải lại lịch khám" className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-sky-100 bg-sky-50 text-sky-700 transition hover:bg-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50" onClick={()=>setRevision(x=>x+1)}><RefreshCw aria-hidden="true" className={`size-4 ${loading?'animate-spin':''}`} /></button></header>
+    <div className="flex flex-wrap gap-2 rounded-xl bg-slate-100 p-1">
+      {tabs.map((label,i)=><button type="button" key={label} aria-pressed={active===i} onClick={()=>setTab(i)}
+        className={'flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold '+(active===i?'bg-white text-sky-700 shadow-sm':'text-slate-600')}>
+        {label} ({items.filter(a=>visitTab(a.status)===i).length})
+      </button>)}
+    </div>
+    {error&&<p role="alert" className="text-red-600">{error} <button onClick={()=>setRevision(x=>x+1)}>Thử lại</button></p>}{loading&&!items.length?<p>Đang tải…</p>:!visible.length?<p>{["Bạn chưa có lịch hẹn.","Không có lượt khám đang diễn ra.","Chưa có lần khám hoàn tất."][active]}</p>:visible.map(a=>{
+      const [label,color]=visitStatuses[a.status] ?? [a.status,'bg-slate-100 text-slate-700 ring-slate-200'];
+      const summary=<div className="min-w-0 space-y-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium text-slate-600">
+          <span className="inline-flex items-center gap-1.5"><CalendarClock size={16} className="text-sky-600"/>{clinicTime(a.startTime)}</span>
+          <span className="inline-flex items-center gap-1.5"><MapPin size={16} className="text-sky-600"/>Phòng {a.room || 'chưa phân'}</span>
+        </div>
+        {a.symptom && <p className="break-words text-sm text-slate-700 [overflow-wrap:anywhere]">{a.symptom}</p>}
+      </div>;
+      return <article key={a.id} className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+        <div className="flex items-start justify-between gap-3 sm:items-center">
+          <h2 className="min-w-0 font-bold text-slate-900">{a.doctorName}{a.departmentName && <> · {a.departmentName}</>}</h2>
+          <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ${color}`}>
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-current"/>{label}
+          </span>
+        </div>
+        {active===2 ? <PatientResults id={a.id}>{summary}</PatientResults> : <>
+          {summary}
+          {active===1 && <ReferralJourney visitId={a.id}/>}
+          <AppointmentActions appointment={a} onSaved={()=>setRevision(x=>x+1)}/>
+        </>}
+      </article>;
+    })}
+  </section>;
 }

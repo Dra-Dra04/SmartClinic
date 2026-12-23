@@ -7,8 +7,7 @@ import { authErrorMessage } from '../../services/authService';
 
 const field = 'rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm';
 const primary = 'rounded-lg bg-[#0084c7] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50';
-const timestamp = (value: string) => Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(value) ? value : value + 'Z');
-const localTime = (value: string) => new Date(timestamp(value)).toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).slice(0, 16).replace(' ', 'T');
+import { timestamp, localTime, mondayOf, weeklyRanges, roomKey, occupied, overlaps } from './roomSchedule';
 const actionButton = 'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-35';
 function ShiftTime({ schedule }: { schedule: Schedule }) {
   const start = localTime(schedule.startTime);
@@ -22,15 +21,10 @@ function ShiftTime({ schedule }: { schedule: Schedule }) {
   </div>;
 }
 const weekdays = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ nhật'];
-function mondayOf(date: string) {
-  const day = new Date(date + 'T00:00:00Z');
-  day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
-  return day.toISOString().slice(0, 10);
-}
 const defaultShifts = Array.from({ length: 12 }, (_, i) => i);
 interface Draft { id?: string; doctorId: string; startTime: string; endTime: string; slotMinutes: number; room: string }
 interface Visit { id: string; patientName: string; phoneNumber: string; startTime: string; endTime: string; status: string; symptom: string | null }
-const labels: Record<string, string> = { Pending: 'Chờ xác nhận', Confirmed: 'Đã xác nhận', Cancelled: 'Đã hủy', Completed: 'Hoàn tất', CheckedIn: 'Đã tiếp nhận', InProgress: 'Đang khám', NoShow: 'Không đến' };
+const labels: Record<string, string> = { Pending: 'Chờ xác nhận', Confirmed: 'Đã xác nhận', Cancelled: 'Đã hủy', Completed: 'Hoàn tất', CheckedIn: 'Đã tiếp nhận', InProgress: 'Đang khám', AwaitingCLS: 'Cận lâm sàng', WaitingReturn: 'Chờ khám lại', Resumed: 'Đang khám lại', NoShow: 'Không đến' };
 
 export function AdminSchedulesPage() {
   const [confirmTarget, setConfirmTarget] = useState<Visit | null>(null);
@@ -102,8 +96,25 @@ export function AdminSchedulesPage() {
     catch (e) { setError(authErrorMessage(e)); }
     finally { setBusy(false); }
   }
+  const departmentId = doctors.find(d => d.id === draft?.doctorId)?.departmentId;
+  const ranges = !draft ? [] : draft.id
+    ? [[Date.parse(draft.startTime + '+07:00'), Date.parse(draft.endTime + '+07:00')]].filter(([start,end]) => end > start)
+    : weeklyRanges(weekDate, weeks, shifts, now);
+  const rooms = new Map<string, string>();
+  const conflicts = new Map<string, Schedule>();
+  if (departmentId != null && ranges.length) {
+    for (const s of schedules) {
+      if (s.departmentId !== departmentId || !s.room.trim()) continue;
+      const key = roomKey(s.room);
+      rooms.set(key, s.room.trim());
+      if (s.id !== draft?.id && occupied(s) && ranges.some(([start,end]) => overlaps(s, start, end))) {
+        conflicts.set(key, s);
+      }
+    }
+  }
+  const conflict = draft && conflicts.get(roomKey(draft.room));
   function submit(e: FormEvent) {
-    e.preventDefault(); if (!draft) return;
+    e.preventDefault(); if (!draft || conflict) return;
     if (!draft.id) {
       if (!shifts.length || !draft.room.trim()) { setError('Chọn ít nhất một buổi và nhập phòng khám.'); return; }
       void run(() => axiosClient.post('/clinic/admin/schedules/weekly', {
@@ -160,15 +171,23 @@ export function AdminSchedulesPage() {
               const shift = i * 2 + j;
               return <td key={period} className="text-center"><input type="checkbox" aria-label={day + ' ' + period} checked={shifts.includes(shift)} onChange={e => setShifts(e.target.checked ? [...shifts, shift] : shifts.filter(x => x !== shift))} /></td>;
             })}</tr>)}
-          </tbody></table><p className="text-xs text-slate-600">Chỉ tạo các buổi chưa bắt đầu. Nếu trùng lịch bác sĩ hoặc phòng, toàn bộ lần tạo sẽ được bỏ qua.</p>
+          </tbody></table><p className="text-xs text-slate-600">Tạo cả buổi đang diễn ra hôm nay. Bỏ qua các buổi đã kết thúc. Nếu trùng lịch bác sĩ hoặc phòng, toàn bộ lần tạo sẽ được bỏ qua.</p>
         </>}
         {draft.id && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{(['startTime', 'endTime'] as const).map((key, i) => <label key={key} className="text-sm">{i ? 'Kết thúc' : 'Bắt đầu'} *<input required type="datetime-local" className={field + ' mt-1 w-full'} value={draft[key]} onChange={e => setDraft({ ...draft, [key]: e.target.value })} /></label>)}</div>}
         <label className="block text-sm">Thời lượng mỗi lượt (phút) *<input required type="number" min={5} max={120} className={field + ' mt-1 w-full'} value={draft.slotMinutes} onChange={e => setDraft({ ...draft, slotMinutes: Number(e.target.value) })} /></label>
         <label className="block text-sm">Phòng khám *<input required maxLength={100} className={field + ' mt-1 w-full'} value={draft.room} onChange={e => setDraft({ ...draft, room: e.target.value })} /></label>
+        {rooms.size > 0 && <div className="space-y-2 text-xs">
+          <p>Phòng từng dùng trong khoa · Có thể nhập phòng mới</p>
+          <div className="flex flex-wrap gap-2">{Array.from(rooms, ([key, room]) =>
+            <button type="button" key={key} disabled={conflicts.has(key)}
+              className="rounded-lg bg-emerald-50 px-3 py-2 text-emerald-800 disabled:bg-slate-100 disabled:text-slate-500"
+              onClick={() => setDraft({ ...draft, room })}>{room} · {conflicts.has(key) ? 'Trùng ca' : 'Trống lịch'}</button>)}</div>
+        </div>}
+        {conflict && <p role="alert" className="text-sm text-red-700">Phòng {conflict.room} trùng ca của {conflict.doctorName} từ {clinicTime(conflict.startTime)} đến {clinicTime(conflict.endTime)}.</p>}
         <p className="text-xs text-slate-500">Thời gian theo giờ Việt Nam. Ca tối đa 12 giờ và phải chia hết theo thời lượng mỗi lượt. Chỉ sửa ca chưa có lịch sử đặt khám. Để bệnh nhân đặt lịch, hồ sơ bác sĩ cần được xuất bản và bật nhận đặt khám.</p>
       </fieldset>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <div className="flex justify-end gap-3"><button type="button" disabled={busy} onClick={() => setDraft(null)}>Đóng</button><button className={primary} disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu ca khám'}</button></div>
+      <div className="flex justify-end gap-3"><button type="button" disabled={busy} onClick={() => setDraft(null)}>Đóng</button><button className={primary} disabled={busy || !!conflict}>{busy ? 'Đang lưu…' : 'Lưu ca khám'}</button></div>
     </form></div>}
     {selected && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"><section role="dialog" aria-modal="true" aria-label="Bệnh nhân trong ca" className="flex max-h-[85vh] w-full max-w-4xl flex-col gap-4 rounded-2xl bg-white p-6">
       <div className="flex justify-between gap-3"><div><h2 className="text-lg font-bold">Bệnh nhân trong ca — {selected.doctorName}</h2><p className="text-sm text-slate-500">{clinicTime(selected.startTime)} · Phòng {selected.room}</p></div><button onClick={() => setSelected(null)}>Đóng</button></div>

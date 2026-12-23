@@ -87,6 +87,10 @@ Check(doctor.IsInRole(UserRole.Doctor) && !doctor.IsInRole(UserRole.Patient), "R
 user.DoctorProfile = new DoctorProfile { UserId = user.Id, Specialty = new Specialty { Name = "Test", WorkspaceType = "ClinicalService" } };
 Check((await service.LoginAsync(new(user.Email, password))).Value?.DoctorWorkspace == "ClinicalService", "Login exposes specialty workspace");
 Check((await service.GetCurrentUserAsync(user.Id)).Value?.DoctorWorkspace == "ClinicalService", "Session restore exposes specialty workspace");
+user.FullName = "Test Doctor";
+user.DoctorProfile.Photo = [1];
+Check((await service.LoginAsync(new(user.Email, password))).Value is { FullName: "Test Doctor", HasPhoto: true }, "Login exposes doctor name and photo availability");
+Check((await service.GetCurrentUserAsync(user.Id)).Value is { FullName: "Test Doctor", HasPhoto: true }, "Restored session exposes doctor name and photo availability");
 user.DoctorProfile = null;
 user.Role = UserRole.Receptionist;
 var receptionistLogin = await service.LoginAsync(new(user.Email, password));

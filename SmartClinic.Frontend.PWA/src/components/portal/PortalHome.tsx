@@ -1,3 +1,4 @@
+import { DoctorFees } from './DoctorFees';
 import React, { useState, useRef } from 'react';
 import { SPECIALTIES_DATA, DOCTORS_DATA, CLINICAL_SERVICES_CATALOG } from '../../services/mockData';
 import { Doctor, Specialty, HospitalArticle } from '../../types';
@@ -108,11 +109,11 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
           
           {/* Left Column: Real photo of elderly couple being welcomed at hospital doors */}
           <div className="lg:col-span-6 w-full flex justify-center lg:justify-end">
-            <div className="relative rounded-2xl overflow-hidden shadow-lg border border-slate-200 aspect-4/3 sm:aspect-16/10 w-full max-w-[760px]">
+            <div className="relative rounded-2xl overflow-hidden shadow-lg border border-slate-200 w-full max-w-[760px]">
               <img
                 src="https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?auto=format&fit=crop&w=900&q=80"
                 alt="Tiếp đón bệnh nhân tại Bệnh viện Lão khoa Trung ương"
-                className="w-full h-full object-cover"
+                className="block h-auto w-full"
               />
               <div className="absolute top-3 left-3 bg-white/95 backdrop-blur-xs px-3 py-1 rounded-full text-xs font-bold text-[#0084c7] shadow-sm flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#0084c7] animate-ping" />
@@ -754,6 +755,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
           8. SECTION BẢNG GIÁ DỊCH VỤ NIÊM YẾT (PRICING)
       ========================================================================= */}
       <section id="pricing-section" className="max-w-7xl mx-auto px-4 sm:px-6 scroll-mt-20">
+        {!isDemo ? <DoctorFees onBook={onBookClinicDoctor}/> : <>
         <div className="text-center my-6">
           <span className="inline-block px-10 py-2.5 rounded-full bg-[#00a8e8] text-white font-extrabold uppercase text-sm tracking-wider shadow-xs">
             BẢNG GIÁ VIỆN PHÍ & DỊCH VỤ
@@ -817,6 +819,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
             </table>
           </div>
         </div>
+      </>}
       </section>
 
       {/* =========================================================================

@@ -1,8 +1,4 @@
-import { ReferralJourney } from './ReferralWorkflow';
-import { authErrorMessage } from '../../services/authService';
 import { ClinicalServiceWorkspace } from './ClinicalServiceWorkspace';
-import { axiosClient } from '../../services/axiosClient';
-import { clinicTime } from '../../services/clinicService';
 import { DoctorResultsInbox, DoctorVisitHistory } from './DoctorResultsInbox';
 import { blockPreviewWrite } from '../../services/previewMode';
 import React, { useState, useEffect } from 'react';
@@ -31,95 +27,7 @@ import {
   QrCode
 } from 'lucide-react';
 
-interface ConsultationVisit {
-  id: string; fullName: string | null; symptom: string | null; startTime: string; status: string;
-  dob: string | null; gender: string | null; address: string | null; phoneNumber: string | null;
-  records: { diagnosis: string; clinicalNotes: string | null; prescription: string | null }[];
-}
-
-export function ConsultationWorkspace() {
-  const [date, setDate] = useState(() => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10));
-  const [visits, setVisits] = useState<ConsultationVisit[]>([]);
-  const [selected, setSelected] = useState('');
-  const [revision, setRevision] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
-  const visit = visits.find(item => item.id === selected);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    if (!date) { setLoading(false); return; }
-    axiosClient.get<ConsultationVisit[]>('/clinic/doctor/visits', { params: { date }, signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) setVisits(data); })
-      .catch(() => { if (!controller.signal.aborted) setMessage('Không tải được danh sách. Hãy thử tải lại.'); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [revision, date]);
-
-  async function complete(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!visit || saving) return;
-    const fields = Object.fromEntries(new FormData(event.currentTarget));
-    setSaving(true);
-    setMessage('');
-    try {
-      await axiosClient.put('/clinic/doctor/visits/' + visit.id + '/conclusion', fields);
-      setVisits(items => items.map(item => item.id === visit.id ? { ...item, status: 'Completed' } : item));
-      setMessage('Đã lưu bệnh án và hoàn tất lượt khám.');
-      setRevision(value => value + 1);
-    } catch (error) {
-      setMessage(authErrorMessage(error));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return <section className="space-y-4 rounded-2xl border bg-white p-5">
-    <h1 className="text-xl font-bold">Bàn khám bệnh án</h1>
-    <button className="text-sky-700 underline" disabled={saving || loading} onClick={() => { setMessage(''); setRevision(value => value + 1); }}>Tải lại danh sách</button>
-    <p role="status">{loading ? 'Đang tải lượt khám…' : message}</p>
-    <label className="block">Ngày khám
-      <input type="date" className="ml-3 rounded border p-2" value={date} disabled={saving}
-        onChange={e => { setDate(e.target.value); setVisits([]); setSelected(''); setMessage(''); }} />
-    </label>
-    <ul aria-label="Lịch khám được phân công" className="space-y-2">
-      {visits.map(item => <li key={item.id}>
-        <button type="button" aria-pressed={selected === item.id} disabled={saving}
-          className={`flex w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border px-3 py-2 text-left ${selected === item.id ? 'border-sky-600 bg-sky-50' : ''}`}
-          onClick={() => { setSelected(item.id); setMessage(''); }}>
-          <strong>{clinicTime(item.startTime)}</strong><span>{item.fullName || 'Chưa có họ tên'}</span>
-          <span className="ml-auto">{item.status === 'Confirmed' ? 'Đã xác nhận · Chưa check-in' : item.status === 'Completed' ? 'Đã check-in · Hoàn tất' : 'Đã check-in'}</span>
-        </button>
-      </li>)}
-    </ul>
-    {!loading && !message && !visits.length && <p>{date ? 'Chưa có lịch khám đã xác nhận hoặc tiếp nhận trong ngày.' : 'Chọn ngày để xem lịch khám.'}</p>}
-    {visit && <div key={visit.id} className="space-y-3">
-      <p>Lý do khám: {visit.symptom || 'Chưa ghi nhận'}</p>
-      <details className="rounded-lg border p-3">
-        <summary className="cursor-pointer font-semibold text-sky-700">Xem thông tin bệnh nhân</summary>
-        <dl className="mt-3 grid gap-2 sm:grid-cols-2">
-          {Object.entries({ 'Họ tên': visit.fullName, 'Ngày sinh': visit.dob?.slice(0, 10).split('-').reverse().join('/'),
-            'Giới tính': visit.gender, 'Điện thoại': visit.phoneNumber, 'Địa chỉ': visit.address }).map(([label, value]) =>
-            <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd>{value || 'Chưa cập nhật'}</dd></div>)}
-        </dl>
-      </details>
-      {visit.status !== 'Confirmed' && <ReferralJourney visitId={visit.id} writable={visit.status === 'CheckedIn'} />}
-      {visit.records.map((record, index) => <article key={index} className="space-y-2 whitespace-pre-wrap rounded border p-4">
-        <p>{record.clinicalNotes}</p><p>Chẩn đoán: {record.diagnosis}</p>
-        {record.prescription && <p>Đơn thuốc: {record.prescription}</p>}
-      </article>)}
-      {visit.status === 'CheckedIn' && !visit.records.length && <form onSubmit={complete}>
-        <fieldset disabled={saving || loading} className="space-y-3">
-          {([['history','Bệnh sử'], ['findings','Kết quả khám'], ['diagnosis','Chẩn đoán'], ['prescription','Đơn thuốc (nếu có)']] as const).map(([name, label]) =>
-            <label key={name} className="block">{label}<textarea name={name} required={name !== 'prescription'} maxLength={name === 'diagnosis' ? 500 : 4000} className="mt-1 block w-full rounded border p-2" /></label>)}
-          <button className="rounded bg-sky-700 px-4 py-2 text-white">{saving ? 'Đang lưu…' : 'Lưu bệnh án và hoàn tất lượt khám'}</button>
-        </fieldset>
-      </form>}
-    </div>}
-  </section>;
-}
+export { ConsultationWorkspace } from './ConsultationWorkspace';
 
 export const DoctorWorkspace: React.FC = () => {
   const { activeDoctorId, isDemo } = useAuthStore();

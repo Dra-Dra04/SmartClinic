@@ -11,6 +11,20 @@ namespace SmartClinic.API.Controllers;
 [ApiController, Route("api/clinic"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class ClinicManagementController(ApplicationDbContext db) : ControllerBase
 {
+    [Authorize(Policy = "AdminOnly"), HttpGet("admin/service-usage")]
+    public async Task<IActionResult> ServiceUsage(CancellationToken ct)
+    {
+        var counts = await db.ExamReferrals.AsNoTracking()
+            .Where(r => r.Status == "Performed" || r.Status == "Reported")
+            .GroupBy(r => new { r.DepartmentId, Department = r.Department.Name, Service = r.Service.Trim() })
+            .Select(g => new {
+                g.Key.DepartmentId, g.Key.Department, g.Key.Service,
+                Total = g.Count(), Reported = g.Count(r => r.Status == "Reported")
+            })
+            .OrderByDescending(x => x.Total).ToListAsync(ct);
+        return Ok(counts);
+    }
+
     [HttpGet("departments")]
     public async Task<IActionResult> Departments(CancellationToken ct) => Ok(await db.Departments.AsNoTracking()
         .Where(x => x.IsActive || User.IsInRole("Admin")).OrderBy(x => x.Name).ToListAsync(ct));
@@ -89,14 +103,15 @@ public class ClinicManagementController(ApplicationDbContext db) : ControllerBas
     [HttpGet("doctors/{id:guid}/photo")]
     public async Task<IActionResult> Photo(Guid id,CancellationToken ct)
     {
-        var q=User.IsInRole("Admin")?db.DoctorProfiles.AsNoTracking():PublicDoctors();
+        var ownProfile = User.IsInRole("Doctor") && Guid.TryParse(User.FindFirst("sub")?.Value, out var actor) && actor == id;
+        var q = ownProfile || User.IsInRole("Admin") ? db.DoctorProfiles.AsNoTracking() : PublicDoctors();
         var row=await q.Where(x=>x.UserId==id).Select(x=>new{x.Photo,x.PhotoContentType}).FirstOrDefaultAsync(ct);
         return row?.Photo==null?NotFound():File(row.Photo,row.PhotoContentType ?? "image/jpeg");
     }
 
     public record ScheduleInput(Guid DoctorId, DateTimeOffset StartTime,DateTimeOffset EndTime,[Range(5,120)] int SlotMinutes,[Required,StringLength(100)] string Room);
     [Authorize(Policy="AdminOnly"),HttpGet("admin/schedules")]
-    public async Task<IActionResult> Schedules(CancellationToken ct) => Ok(await db.DoctorSchedules.AsNoTracking().OrderByDescending(x=>x.StartTime).Select(s=>new{s.Id,s.DoctorId,s.StartTime,s.EndTime,s.Room,s.SlotMinutes,s.IsActive,TotalSlots=db.TimeSlots.Count(t=>t.ScheduleId==s.Id),HasAppointments=db.Appointments.Any(a=>a.TimeSlot.ScheduleId==s.Id),DoctorName=db.DoctorProfiles.Where(d=>d.UserId==s.DoctorId).Select(d=>d.User.FullName).FirstOrDefault(),Booked=db.TimeSlots.Count(t=>t.ScheduleId==s.Id && t.Appointments.Any(a=>a.Status!="Cancelled"))}).ToListAsync(ct));
+    public async Task<IActionResult> Schedules(CancellationToken ct) => Ok(await db.DoctorSchedules.AsNoTracking().OrderByDescending(x=>x.StartTime).Select(s=>new{s.Id,s.DoctorId,DepartmentId=db.DoctorProfiles.Where(d=>d.UserId==s.DoctorId).Select(d=>d.PrimaryDepartmentId).FirstOrDefault(),s.StartTime,s.EndTime,s.Room,s.SlotMinutes,s.IsActive,TotalSlots=db.TimeSlots.Count(t=>t.ScheduleId==s.Id),HasAppointments=db.Appointments.Any(a=>a.TimeSlot.ScheduleId==s.Id),DoctorName=db.DoctorProfiles.Where(d=>d.UserId==s.DoctorId).Select(d=>d.User.FullName).FirstOrDefault(),Booked=db.TimeSlots.Count(t=>t.ScheduleId==s.Id && t.Appointments.Any(a=>a.Status!="Cancelled"))}).ToListAsync(ct));
 
     [Authorize(Policy="AdminOnly"),HttpPost("admin/schedules")]
     public Task<IActionResult> CreateSchedule(ScheduleInput input,CancellationToken ct) => SaveSchedule(null,input,ct);
@@ -127,17 +142,20 @@ public class ClinicManagementController(ApplicationDbContext db) : ControllerBas
                 var morning = shift % 2 == 0;
                 var date = input.Monday.AddDays(week * 7 + shift / 2);
                 var start = new DateTimeOffset(date.ToDateTime(new TimeOnly(morning ? 8 : 13, 30)), TimeSpan.FromHours(7));
-                if (start > now)
-                    shifts.Add(new(input.DoctorId, start, start.AddHours(morning ? 3 : 4), input.SlotMinutes, input.Room));
+                var end = start.AddHours(morning ? 3 : 4);
+                if (end > now)
+                    shifts.Add(new(input.DoctorId, start, end, input.SlotMinutes, input.Room));
             }
         }
-        if (shifts.Count == 0) return BadRequest(new { message = "Không còn buổi nào ở tương lai trong các tuần đã chọn." });
+        if (shifts.Count == 0) return BadRequest(new { message = "Không còn buổi nào chưa kết thúc trong các tuần đã chọn." });
         return await SaveSchedules(null, shifts, ct);
     }
 
     private async Task<IActionResult> SaveSchedules(Guid? id, IReadOnlyList<ScheduleInput> shifts, CancellationToken ct)
     {
         var first = shifts[0];
+        var now = DateTime.UtcNow;
+        var today = now.AddHours(7).Date.AddHours(-7);
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         var d = await LockSchedulingDoctor(first.DoctorId, ct);
         if (d == null) return BadRequest(new { message = "Bác sĩ cần thuộc khoa đang hoạt động." });
@@ -145,7 +163,7 @@ public class ClinicManagementController(ApplicationDbContext db) : ControllerBas
         foreach (var input in shifts)
         {
             var start=input.StartTime.UtcDateTime;var end=input.EndTime.UtcDateTime;
-            if(input.SlotMinutes is <5 or >120 || start<=DateTime.UtcNow || end<=start || end-start>TimeSpan.FromHours(12) || (end-start).TotalMinutes%input.SlotMinutes!=0 || string.IsNullOrWhiteSpace(input.Room))return BadRequest(new{message="Ca khám phải ở tương lai, tối đa 12 giờ và chia hết theo thời lượng khám."});
+            if(input.SlotMinutes is <5 or >120 || start < today || end <= now || (id.HasValue && start <= now) || end<=start || end-start>TimeSpan.FromHours(12) || (end-start).TotalMinutes%input.SlotMinutes!=0 || string.IsNullOrWhiteSpace(input.Room))return BadRequest(new{message="Ca mới phải bắt đầu từ hôm nay và chưa kết thúc, tối đa 12 giờ và chia hết theo thời lượng khám."});
             var existing = id.HasValue ? await db.DoctorSchedules.FirstOrDefaultAsync(s=>s.Id==id,ct) : null;
             if(id.HasValue && existing==null)return NotFound();
             if(existing!=null && (!existing.IsActive || existing.StartTime<=DateTime.UtcNow))return Conflict(new{message="Chỉ sửa được ca chưa bắt đầu và chưa hủy."});
@@ -159,7 +177,8 @@ public class ClinicManagementController(ApplicationDbContext db) : ControllerBas
                 db.TimeSlots.RemoveRange(await db.TimeSlots.Where(t=>t.ScheduleId==id).ToListAsync(ct));
                 schedule.StartTime=start;schedule.EndTime=end;schedule.SlotMinutes=input.SlotMinutes;schedule.Room=input.Room.Trim();
             }
-            for(var t=start;t<end;t=t.AddMinutes(input.SlotMinutes))db.TimeSlots.Add(new TimeSlot{Id=Guid.NewGuid(),DoctorId=input.DoctorId,StartTime=t,EndTime=t.AddMinutes(input.SlotMinutes),IsBooked=false,ScheduleId=schedule.Id});
+            for(var t=start;t<end;t=t.AddMinutes(input.SlotMinutes))
+                if (t.AddMinutes(input.SlotMinutes) > now) db.TimeSlots.Add(new TimeSlot{Id=Guid.NewGuid(),DoctorId=input.DoctorId,StartTime=t,EndTime=t.AddMinutes(input.SlotMinutes),IsBooked=false,ScheduleId=schedule.Id});
             scheduleId = schedule.Id;
         }
         await db.SaveChangesAsync(ct);
@@ -283,51 +302,247 @@ public class ClinicManagementController(ApplicationDbContext db) : ControllerBas
             var start = day.ToDateTime(TimeOnly.MinValue).AddHours(-7);
             var end = start.AddDays(1);
             query = query.Where(a => a.TimeSlot.StartTime >= start && a.TimeSlot.StartTime < end
-                && (a.Status == "Confirmed" || a.Status == "CheckedIn" || a.Status == "Completed"))
+                && (a.Status == "Confirmed" || a.Status == "CheckedIn" || a.Status == "InProgress" || a.Status == "Resumed" || a.Status == "AwaitingCLS" || a.Status == "WaitingReturn" || a.Status == "Completed"))
                 .OrderBy(a => a.TimeSlot.StartTime);
         }
         else
         {
-            query = query.Where(a => a.Status == "CheckedIn" || a.Status == "Completed")
+            query = query.Where(a => a.Status == "CheckedIn" || a.Status == "InProgress" || a.Status == "Resumed" || a.Status == "AwaitingCLS" || a.Status == "WaitingReturn" || a.Status == "Completed")
                 .OrderBy(a => a.Status == "Completed").ThenByDescending(a => a.TimeSlot.StartTime);
         }
         var visits = await query
             .Select(a => new {
                 a.Id, a.Status, a.Symptom, a.Patient.FullName, a.TimeSlot.StartTime,
                 a.Patient.Dob, a.Patient.Gender, a.Patient.Address, a.Patient.User.PhoneNumber,
+                a.Patient.BloodType, a.Patient.BackgroundDisease, a.Patient.Allergies,
+                a.Patient.HeightCm, a.Patient.WeightKg, a.Patient.HealthInsuranceNumber, a.Patient.HealthInsuranceExpiry,
+                Steps = db.ExamReferrals.Where(r => r.AppointmentId == a.Id).OrderBy(r => r.Sequence)
+                    .Select(r => r.Status).ToList(),
                 Records = a.MedicalRecords.OrderBy(r => r.Id).Select(r => new { r.Diagnosis, r.ClinicalNotes, r.Prescription }).ToList()
             }).ToListAsync(ct);
         return Ok(visits);
     }
 
-    public record VisitConclusion([Required, StringLength(500)] string Diagnosis,
-        [Required, StringLength(4000)] string History, [Required, StringLength(4000)] string Findings,
-        [StringLength(4000)] string? Prescription);
-
-    [Authorize(Roles = "Doctor"), HttpPut("doctor/visits/{id:guid}/conclusion")]
-    public async Task<IActionResult> CompleteVisit(Guid id, VisitConclusion input, CancellationToken ct)
+    [Authorize(Roles = "Doctor"), HttpPut("doctor/visits/{id:guid}/{operation:regex(^(start|dispatch|return|resume)$)}")]
+    public async Task<IActionResult> Transition(Guid id, string operation, CancellationToken ct)
     {
         if (!Guid.TryParse(User.FindFirst("sub")?.Value, out var doctorId)) return Unauthorized();
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var changed = await ConsultationVisits(doctorId)
-            .Where(a => a.Id == id && a.Status == "CheckedIn" && !a.MedicalRecords.Any()
-                && !db.ExamReferrals.Any(r => r.AppointmentId == id && r.Status != "Reported"))
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Status, "Completed"), ct);
-        if (changed == 0) return Conflict(new { message = "Chỉ hoàn tất lượt đang khám khi tất cả chỉ định đã trả kết quả." });
-        db.MedicalRecords.Add(new MedicalRecord {
-            Id = Guid.NewGuid(), AppointmentId = id, Diagnosis = input.Diagnosis.Trim(),
-            ClinicalNotes = $"Bệnh sử: {input.History.Trim()}\nKết quả khám: {input.Findings.Trim()}",
-            Prescription = input.Prescription?.Trim()
-        });
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // Serialize start/resume across tabs for this doctor.
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT UserId FROM dbo.DoctorProfiles WITH (UPDLOCK,HOLDLOCK) WHERE UserId={doctorId}", ct);
+        var visit = await db.Appointments.FromSqlInterpolated(
+            $"SELECT * FROM dbo.Appointments WITH (UPDLOCK,HOLDLOCK) WHERE Id={id}")
+            .Where(a => a.TimeSlot.DoctorId == doctorId && a.TimeSlot.Doctor.Specialty.WorkspaceType == "Consultation")
+            .Include(a => a.TimeSlot).FirstOrDefaultAsync(ct);
+        if (visit == null) return Conflict(new { message = "Lượt khám không thuộc bác sĩ này." });
+        var referrals = db.ExamReferrals.Where(r => r.AppointmentId == id);
+        switch (operation)
+        {
+            case "start":
+            case "resume":
+                var resume = operation == "resume";
+                var target = resume ? "Resumed" : "InProgress";
+                if (visit.Status == target) return NoContent();
+                if (visit.Status != (resume ? "WaitingReturn" : "CheckedIn"))
+                    return Conflict(new { message = "Bệnh nhân chưa được tiếp nhận hoặc chưa xác nhận quay lại." });
+                var start = visit.TimeSlot.StartTime.AddHours(7).Date.AddHours(-7);
+                if (await ConsultationVisits(doctorId).AnyAsync(a => a.Id != id && a.TimeSlot.StartTime >= start
+                    && a.TimeSlot.StartTime < start.AddDays(1) && (a.Status == "InProgress" || a.Status == "Resumed"), ct))
+                    return Conflict(new { message = "Hãy hoàn tất hoặc chuyển người đang khám đi cận lâm sàng trước." });
+                visit.Status = target;
+                break;
+            case "dispatch":
+                if ((visit.Status != "InProgress" && visit.Status != "Resumed") ||
+                    !await referrals.AnyAsync(r => r.Status != "Reported", ct))
+                    return Conflict(new { message = "Cần có chỉ định chưa trả kết quả để chuyển bệnh nhân." });
+                visit.Status = "AwaitingCLS";
+                break;
+            case "return":
+                if (visit.Status != "AwaitingCLS" || !await referrals.AnyAsync(ct)
+                    || await referrals.AnyAsync(r => r.Status != "Reported", ct))
+                    return Conflict(new { message = "Chưa nhận đủ kết quả cận lâm sàng." });
+                visit.Status = "WaitingReturn";
+                break;
+            default: return BadRequest();
+        }
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        await tx.CommitAsync(ct);
         return NoContent();
+    }
+
+    [Authorize(Roles = "Doctor"), HttpGet("doctor/visits/{id:guid}/history")]
+    public async Task<IActionResult> VisitHistory(Guid id, CancellationToken ct)
+    {
+        if (!Guid.TryParse(User.FindFirst("sub")?.Value, out var doctorId)) return Unauthorized();
+        var current = await ConsultationVisits(doctorId).AsNoTracking()
+            .Where(a => a.Id == id && (a.Status == "CheckedIn" || a.Status == "InProgress"
+                || a.Status == "AwaitingCLS" || a.Status == "WaitingReturn" || a.Status == "Resumed" || a.Status == "Completed"))
+            .Select(a => new { a.PatientId, a.TimeSlot.StartTime }).SingleOrDefaultAsync(ct);
+        if (current == null) return NotFound();
+
+        var history = await db.Appointments.AsNoTracking()
+            .Where(a => a.PatientId == current.PatientId && a.Id != id && a.Status == "Completed"
+                && a.TimeSlot.StartTime < current.StartTime && a.MedicalRecords.Any())
+            .OrderByDescending(a => a.TimeSlot.StartTime)
+            .Select(a => new {
+                a.Id, a.TimeSlot.StartTime, a.Symptom, Doctor = a.TimeSlot.Doctor.User.FullName,
+                Department = db.Departments.Where(d => d.Id == a.TimeSlot.Doctor.PrimaryDepartmentId)
+                    .Select(d => d.Name).FirstOrDefault(),
+                Records = a.MedicalRecords.OrderBy(r => r.Id).Select(r => new {
+                    r.Diagnosis, r.ClinicalNotes, r.Prescription }).ToList(),
+                Results = db.ExamReferrals.Where(r => r.AppointmentId == a.Id && r.Status == "Reported")
+                    .OrderBy(r => r.Sequence).Select(r => new { r.Service, r.Result, Files = r.Files.Select(f => new { f.Id, f.Name, f.ContentType, f.Size }).ToList() }).ToList()
+            }).AsSplitQuery().ToListAsync(ct);
+        return Ok(history);
+    }
+
+    public class VisitNotes
+    {
+        public Guid? Revision { get; set; }
+        [StringLength(500)] public string? Diagnosis { get; set; }
+        [StringLength(4000)] public string? History { get; set; }
+        [StringLength(4000)] public string? Findings { get; set; }
+        [StringLength(4000)] public string? Prescription { get; set; }
+        [StringLength(4000)] public string? Treatment { get; set; }
+        [StringLength(4000)] public string? Advice { get; set; }
+        [Range(1, 999)] public int? Systolic { get; set; }
+        [Range(1, 999)] public int? Diastolic { get; set; }
+        [Range(1, 999)] public int? Pulse { get; set; }
+        [Range(0, 100)] public decimal? Temperature { get; set; }
+        [Range(0, 100)] public decimal? Spo2 { get; set; }
+        [Range(0.01, 999)] public decimal? WeightKg { get; set; }
+        [Range(0.01, 999)] public decimal? HeightCm { get; set; }
+    }
+
+    [Authorize(Roles = "Doctor"), HttpPut("doctor/visits/{id:guid}/draft")]
+    public Task<IActionResult> SaveDraft(Guid id, VisitNotes input, CancellationToken ct) =>
+        WriteNotes(id, input, false, ct);
+
+    [Authorize(Roles = "Doctor"), HttpPut("doctor/visits/{id:guid}/conclusion")]
+    public Task<IActionResult> CompleteVisit(Guid id, VisitNotes input, CancellationToken ct) =>
+        WriteNotes(id, input, true, ct);
+
+    private async Task<IActionResult> WriteNotes(Guid id, VisitNotes input, bool complete, CancellationToken ct)
+    {
+        if (!Guid.TryParse(User.FindFirst("sub")?.Value, out var doctorId)) return Unauthorized();
+        if (complete && (string.IsNullOrWhiteSpace(input.Diagnosis)
+            || string.IsNullOrWhiteSpace(input.Findings)))
+            return BadRequest(new { message = "Cần nhập kết quả khám và chẩn đoán trước khi hoàn tất." });
+        if (complete && input.Systolic.HasValue != input.Diastolic.HasValue)
+            return BadRequest(new { message = "Nhập đủ hai chỉ số huyết áp hoặc để trống cả hai." });
+
+        // Serialize writes with referral creation on the same appointment.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var visit = await db.Appointments.FromSqlInterpolated(
+            $"SELECT * FROM dbo.Appointments WITH (UPDLOCK,HOLDLOCK) WHERE Id={id}")
+            .Where(a => a.TimeSlot.DoctorId == doctorId && a.TimeSlot.Doctor.Specialty.WorkspaceType == "Consultation")
+            .FirstOrDefaultAsync(ct);
+        if (visit == null) return NotFound();
+        if (visit.Status != "InProgress" && visit.Status != "Resumed" && (complete || visit.Status != "AwaitingCLS"))
+            return Conflict(new { message = "Chỉ lưu bệnh án khi lượt khám đang diễn ra." });
+        if (complete && await db.ExamReferrals.AnyAsync(r => r.AppointmentId == id && r.Status != "Reported", ct))
+            return Conflict(new { message = "Chờ tất cả chỉ định trả kết quả trước khi hoàn tất. Bạn vẫn có thể lưu nháp." });
+
+        var record = await db.MedicalRecords.SingleOrDefaultAsync(r => r.AppointmentId == id, ct);
+        Guid? revision = null;
+        if (record != null)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(record.ClinicalNotes ?? "{}");
+            if (!doc.RootElement.TryGetProperty("revision", out var token) || !token.TryGetGuid(out var previous))
+                return Conflict(new { message = "Không thể ghi đè bệnh án cũ." });
+            revision = previous;
+        }
+        if (revision != input.Revision)
+            return Conflict(new { message = "Bản nháp đã thay đổi ở cửa sổ khác. Hãy tải lại trước khi sửa tiếp." });
+        if (record == null)
+        {
+            record = new MedicalRecord { Id = Guid.NewGuid(), AppointmentId = id };
+            db.MedicalRecords.Add(record);
+        }
+        var notes = new {
+            version = 1, revision = Guid.NewGuid(), savedAt = DateTime.UtcNow, draft = !complete,
+            history = input.History?.Trim(), findings = input.Findings?.Trim(),
+            treatment = input.Treatment?.Trim(), advice = input.Advice?.Trim(),
+            systolic = input.Systolic, diastolic = input.Diastolic, pulse = input.Pulse,
+            temperature = input.Temperature, spo2 = input.Spo2, heightCm = input.HeightCm, weightKg = input.WeightKg
+        };
+        record.ClinicalNotes = System.Text.Json.JsonSerializer.Serialize(notes);
+        record.Diagnosis = input.Diagnosis?.Trim() ?? "";
+        record.Prescription = input.Prescription?.Trim();
+        if (complete) visit.Status = "Completed";
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Ok(new { record.Diagnosis, record.ClinicalNotes, record.Prescription });
+    }
+
+    [Authorize(Policy = "PatientOnly"), HttpGet("appointments/{id:guid}/results")]
+    public async Task<IActionResult> PatientResults(Guid id, CancellationToken ct)
+    {
+        if (!Guid.TryParse(User.FindFirst("sub")?.Value, out var patient)) return Unauthorized();
+        var visit = await db.Appointments.AsNoTracking()
+            .Where(a => a.Id == id && a.PatientId == patient && a.Status == "Completed")
+            .Select(a => new {
+                Records = a.MedicalRecords.OrderBy(r => r.Id).Select(r => new {
+                    r.Diagnosis, r.ClinicalNotes, r.Prescription }).ToList(),
+                Results = db.ExamReferrals.Where(r => r.AppointmentId == a.Id && r.Status == "Reported")
+                    .OrderBy(r => r.Sequence).Select(r => new {
+                        r.Id, r.Service, r.Result,
+                        Files = r.Files.Select(f => new { f.Id, f.Name, f.ContentType, f.Size }).ToList()
+                    }).ToList()
+            }).AsSplitQuery().SingleOrDefaultAsync(ct);
+        if (visit == null) return NotFound();
+        return Ok(new {
+            Records = visit.Records.Select(r => PatientFields(r.ClinicalNotes, r.Diagnosis, r.Prescription))
+                .Where(fields => fields.Count > 0),
+            visit.Results
+        });
+    }
+
+    private static Dictionary<string, string> PatientFields(string? notes, string? diagnosis, string? prescription)
+    {
+        var fields = new Dictionary<string, string>();
+        void Add(string label, string? value, string unit = "")
+        {
+            if (!string.IsNullOrWhiteSpace(value)) fields[label] = value.Trim() + unit;
+        }
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(notes ?? "{}");
+            var root = doc.RootElement;
+            if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                string? Read(string key) => root.TryGetProperty(key, out var v) ? v.ToString() : null;
+                if (Read("draft") == "True") return fields;
+                if (Read("systolic") is { Length: > 0 } high && Read("diastolic") is { Length: > 0 } low)
+                    Add("Huyết áp", $"{high}/{low}", " mmHg");
+                Add("Mạch", Read("pulse"), " lần/phút");
+                Add("Nhiệt độ", Read("temperature"), " °C");
+                Add("SpO₂", Read("spo2"), "%");
+                Add("Chiều cao", Read("heightCm"), " cm");
+                Add("Cân nặng", Read("weightKg"), " kg");
+                Add("Diễn biến bệnh", Read("history"));
+                Add("Khám lâm sàng", Read("findings"));
+                Add("Chẩn đoán", diagnosis);
+                Add("Hướng điều trị", Read("treatment"));
+                Add("Đơn thuốc", prescription);
+                Add("Lời dặn", Read("advice"));
+                return fields;
+            }
+        }
+        catch (System.Text.Json.JsonException) { /* Older visits contain plain text. */ }
+        Add("Khám lâm sàng", notes);
+        Add("Chẩn đoán", diagnosis);
+        Add("Đơn thuốc", prescription);
+        return fields;
     }
 
     [Authorize(Policy="PatientOnly"),HttpGet("appointments")]
     public async Task<IActionResult> MyAppointments(CancellationToken ct)
     {
         if(!Guid.TryParse(User.FindFirst("sub")?.Value,out var id))return Unauthorized();
-        return Ok(await db.Appointments.AsNoTracking().Where(a=>a.PatientId==id).OrderByDescending(a=>a.TimeSlot.StartTime).Select(a=>new{a.Id,a.Status,a.Symptom,a.TimeSlot.StartTime,a.TimeSlot.EndTime,DoctorId=a.TimeSlot.DoctorId,DoctorName=a.TimeSlot.Doctor.User.FullName,DepartmentName=db.Departments.Where(d=>d.Id==a.TimeSlot.Doctor.PrimaryDepartmentId).Select(d=>d.Name).FirstOrDefault()}).ToListAsync(ct));
+        return Ok(await db.Appointments.AsNoTracking().Where(a=>a.PatientId==id).OrderByDescending(a=>a.TimeSlot.StartTime).Select(a=>new{a.Id,a.Status,a.Symptom,
+            Room = db.DoctorSchedules.Where(s => s.Id == a.TimeSlot.ScheduleId).Select(s => s.Room).FirstOrDefault(),
+            a.TimeSlot.StartTime,a.TimeSlot.EndTime,DoctorId=a.TimeSlot.DoctorId,DoctorName=a.TimeSlot.Doctor.User.FullName,DepartmentName=db.Departments.Where(d=>d.Id==a.TimeSlot.Doctor.PrimaryDepartmentId).Select(d=>d.Name).FirstOrDefault()}).ToListAsync(ct));
     }
 }

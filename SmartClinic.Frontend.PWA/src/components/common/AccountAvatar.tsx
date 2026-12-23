@@ -8,7 +8,10 @@ export function AccountAvatar({ src, className }: { src?: string | null; classNa
   const [loaded, setLoaded] = useState<{ key: string; url: string }>();
   const { currentUser, isDemo } = useAuthStore();
   const url = src?.trim();
-  const protectedImage = !!url && /^\/api\/(patients\/me|admin\/accounts\/[a-f0-9-]+)\/avatar(?:\?|$)/i.test(url);
+  const protectedImage = !!url && (
+    /^\/api\/clinic\/doctors\/[a-f0-9-]+\/photo$/i.test(url) ||
+    /^\/api\/(patients\/me|admin\/accounts\/[a-f0-9-]+)\/avatar(?:\?|$)/i.test(url)
+  );
   const key = currentUser.id + ':' + isDemo + ':' + url;
   useEffect(() => {
     if (!protectedImage || !url || isDemo) return;

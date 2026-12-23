@@ -1,5 +1,6 @@
 import { SessionTextInput as TextInput } from '../components/SessionTextInput';
 import { AppointmentActions } from '../components/AppointmentActions';
+import { PatientResults, tabs, visitTab } from '../components/VisitResults';
 import { ReferralJourney } from '../components/ReferralJourney';
 import React, { useEffect, useState } from 'react';
 import { ScrollView, View, Text,  TouchableOpacity, Image, StyleSheet, ActivityIndicator, RefreshControl, AppState } from 'react-native';
@@ -34,28 +35,39 @@ export function ClinicBookingScreen() {
 })}</View>}<Text>Lý do khám</Text><TextInput style={s.input} multiline maxLength={2000} value={symptom} onChangeText={setSymptom}/><Button disabled={!slot||busy} label={busy?'Đang đặt lịch…':!accessToken?'Đăng nhập để đặt lịch':!currentUser.isProfileCompleted?'Hoàn thiện thông tin cá nhân':'Xác nhận đặt lịch'} onPress={()=>void submit()}/></ScrollView>;
 }
 export function ClinicVisitsScreen() {
+ const [tab,setTab]=useState<number>();
  const {accessToken,openAuthModal}=useMobileApp();const [items,setItems]=useState<ClinicAppointment[]>([]),[error,setError]=useState(''),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0);
- useEffect(()=>{let live=true;if(!accessToken){setLoading(false);setItems([]);return;}setLoading(true);loadAppointments(accessToken).then(d=>{if(live){setItems(d);setError('');}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[accessToken,revision]);
+ useEffect(()=>{let live=true;if(!accessToken){setLoading(false);setItems([]);return;}setLoading(true);const load=()=>loadAppointments(accessToken).then(d=>{if(live){setItems(d);setError('');}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});void load();const timer=setInterval(load,10000);return()=>{live=false;clearInterval(timer);};},[accessToken,revision]);
  useEffect(()=>{if(!accessToken)return;const subscription=AppState.addEventListener('change',state=>{if(state==='active')setRevision(x=>x+1);});return()=>subscription.remove();},[accessToken]);
- const statusLabels:Record<string,string>={Pending:'Chờ xác nhận',Confirmed:'Đã xác nhận',Cancelled:'Đã hủy',Completed:'Hoàn tất',CheckedIn:'Đã tiếp nhận',InProgress:'Đang khám',NoShow:'Không đến'};
+ const active=tab ?? (items.some(a=>visitTab(a.status)===1) ? 1 :
+    items.length && items.every(a=>visitTab(a.status)===2) ? 2 : 0);
+ const visible=items.filter(a=>visitTab(a.status)===active);
+ const statusLabels:Record<string,string>={Pending:'Chờ xác nhận',Confirmed:'Đã xác nhận',Cancelled:'Đã hủy',Completed:'Hoàn tất',CheckedIn:'Đã tiếp nhận',InProgress:'Đang khám',AwaitingCLS:'Cận lâm sàng',WaitingReturn:'Chờ khám lại',Resumed:'Đang khám lại',NoShow:'Không đến'};
  return <ScrollView style={{flex:1}} contentContainerStyle={[s.page,{flexGrow:1}]} refreshControl={accessToken?<RefreshControl refreshing={loading} onRefresh={()=>setRevision(x=>x+1)} tintColor="#0084c7" colors={['#0084c7']}/>:undefined}>
    <View style={s.visitsHeader}><View style={{flex:1}}><Text style={s.title}>Lịch khám của tôi</Text><Text style={s.visitsSubtitle}>Theo dõi lịch hẹn và thông tin khám</Text></View>
      {accessToken&&items.length>0&&<TouchableOpacity accessibilityRole="button" accessibilityLabel="Tải lại lịch khám" disabled={loading} onPress={()=>setRevision(x=>x+1)} style={s.refreshIcon}><Ionicons name="refresh-outline" size={21} color="#0084c7"/></TouchableOpacity>}
    </View>
    {!accessToken?<Button label="Đăng nhập" onPress={()=>openAuthModal()}/>:<>
      {error&&<Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-     {loading&&items.length===0?<ActivityIndicator color="#0084c7"/>:items.length===0?<View style={{flex:1,gap:14}}><Text>Chưa có lịch hẹn.</Text><View style={{flex:1}}/><Button label="Tải lại" onPress={()=>setRevision(x=>x+1)}/></View>:items.map(a=>{
+     <View style={{flexDirection:'row',backgroundColor:'#edf4fa',padding:4,borderRadius:12}}>
+       {tabs.map((label,i)=><TouchableOpacity key={label} accessibilityState={{selected:active===i}} onPress={()=>setTab(i)}
+          style={{flex:1,alignItems:'center',justifyContent:'center',paddingVertical:10,borderRadius:9,backgroundColor:active===i?'white':'transparent'}}>
+          <Text style={{fontWeight:'700',fontSize:13,color:active===i?'#0072bc':'#475569'}}>{label}</Text>
+          <Text style={{fontSize:12,color:'#475569'}}>{items.filter(a=>visitTab(a.status)===i).length}</Text>
+       </TouchableOpacity>)}
+     </View>
+     {loading&&items.length===0?<ActivityIndicator color="#0084c7"/>:visible.length===0?<View style={{flex:1,gap:14}}><Text>{['Chưa có lịch hẹn.','Không có lượt khám đang diễn ra.','Chưa có lần khám hoàn tất.'][active]}</Text><View style={{flex:1}}/><Button label="Tải lại" onPress={()=>setRevision(x=>x+1)}/></View>:visible.map(a=>{
        const dateValue=new Date(/(Z|[+-]\d\d:\d\d)$/.test(a.startTime)?a.startTime:a.startTime+'Z');
        const cancelled=a.status==='Cancelled';
        return <View style={s.visitCard} key={a.id}>
          <View style={s.visitTop}><View style={s.visitDate}><Ionicons name="calendar-outline" size={17} color="#0072bc"/><Text style={s.visitDateText}>{dateValue.toLocaleDateString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',day:'2-digit',month:'2-digit',year:'numeric'})}</Text></View>
            <View style={[s.visitBadge,a.status==='Confirmed'&&{backgroundColor:'#ecfdf5'},cancelled&&{backgroundColor:'#fff1f2'}]}><Text style={[s.visitBadgeText,a.status==='Confirmed'&&{color:'#047857'},cancelled&&{color:'#be123c'}]}>{statusLabels[a.status]??a.status}</Text></View>
          </View>
-         <View style={s.visitDoctorRow}><View style={s.visitAvatar}><Ionicons name="person-outline" size={25} color="#0084c7"/></View><View style={{flex:1,gap:5}}><Text style={s.visitDoctorName}>{a.doctorName}</Text><Text style={s.visitDepartment}>{a.departmentName||'Chưa có thông tin khoa'}</Text></View></View>
+         <View style={s.visitDoctorRow}><View style={s.visitAvatar}><Ionicons name="person-outline" size={25} color="#0084c7"/></View><View style={{flex:1,gap:5}}><Text style={s.visitDoctorName}>{a.doctorName}</Text><Text style={s.visitDepartment}>{a.departmentName||'Chưa có thông tin khoa'} · Phòng {a.room || 'chưa phân'}</Text></View></View>
          <View style={s.visitTimeRow}><Ionicons name="time-outline" size={19} color="#0084c7"/><Text style={s.visitTimeText}>{slotHour(a.startTime)}</Text><Text style={s.visitTimeCaption}>Giờ khám · Giờ Việt Nam</Text></View>
          {!!a.symptom&&<View style={s.visitReason}><Text style={s.visitReasonLabel}>Lý do khám</Text><Text style={s.visitReasonText}>{a.symptom}</Text></View>}
-         {accessToken && a.status === 'CheckedIn' && <ReferralJourney visitId={a.id} token={accessToken} />}
-         {accessToken&&<AppointmentActions appointment={a} token={accessToken} onSaved={()=>setRevision(x=>x+1)}/>}
+         {active===1 && <ReferralJourney visitId={a.id} token={accessToken} />}
+         {active===2?<PatientResults id={a.id} token={accessToken}/>:<AppointmentActions appointment={a} token={accessToken} onSaved={()=>setRevision(x=>x+1)}/>}
        </View>;
      })}
    </>}

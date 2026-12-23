@@ -63,7 +63,8 @@ public sealed class AuthService(IUserRepository users, IUnitOfWork unitOfWork,
             await unitOfWork.SaveChangesAsync(ct);
         }
         var token = tokens.CreateAccessToken(user, sessionId);
-        return AuthResult<LoginResponse>.Success(new(user.Id, user.Email, user.Role, token.Value, token.ExpiresAtUtc, user.DoctorProfile?.Specialty?.WorkspaceType));
+        return AuthResult<LoginResponse>.Success(new(user.Id, user.Email, user.Role, token.Value, token.ExpiresAtUtc, user.DoctorProfile?.Specialty?.WorkspaceType,
+                user.FullName, user.DoctorProfile?.Photo is { Length: > 0 }));
     }
 
     public async Task<AuthResult<CurrentUserResponse>> GetCurrentUserAsync(Guid userId, CancellationToken ct = default)
@@ -71,7 +72,8 @@ public sealed class AuthService(IUserRepository users, IUnitOfWork unitOfWork,
         var user = await users.FindByIdAsync(userId, ct);
         return user is null
             ? AuthResult<CurrentUserResponse>.Failure(AuthError.UserNotFound, "Tài khoản không còn tồn tại.")
-            : AuthResult<CurrentUserResponse>.Success(new(user.Id, user.Email, user.Role, user.DoctorProfile?.Specialty?.WorkspaceType));
+            : AuthResult<CurrentUserResponse>.Success(new(user.Id, user.Email, user.Role, user.DoctorProfile?.Specialty?.WorkspaceType,
+                user.FullName, user.DoctorProfile?.Photo is { Length: > 0 }));
     }
 
     private static string NormalizeEmail(string? email) => (email ?? "").Trim().ToLowerInvariant();

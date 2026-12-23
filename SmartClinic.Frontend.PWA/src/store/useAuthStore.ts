@@ -7,7 +7,8 @@ import { GUEST_USER, PATIENT_INCOMPLETE, PATIENT_COMPLETED } from '../services/m
 
 let sessionGeneration = 0;
 const fromAccount = (user: CurrentUserDto): UserProfile => ({
-  id: user.userId, email: user.email, fullName: user.email, phone: '',
+  id: user.userId, email: user.email, fullName: user.role === 'Doctor' ? user.fullName?.trim() || user.email : user.email, phone: '',
+  avatarUrl: user.role === 'Doctor' && user.hasPhoto ? '/api/clinic/doctors/' + user.userId + '/photo' : undefined,
   role: user.role === 'Patient' ? 'patient' : user.role === 'Admin' ? 'admin' : user.role === 'Receptionist' ? 'receptionist' : user.doctorWorkspace === 'Consultation' ? 'doctor_primary' : user.doctorWorkspace === 'ClinicalService' ? 'doctor_imaging' : 'doctor',
   isProfileCompleted: false,
 });

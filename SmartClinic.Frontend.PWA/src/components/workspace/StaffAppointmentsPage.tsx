@@ -10,7 +10,7 @@ interface Appointment {
   id: string; patientName: string; phoneNumber: string; doctorId: string; doctorName: string;
   startTime: string; endTime: string; room: string | null; status: string; symptom: string | null;
 }
-const labels: Record<string, string> = { Pending: 'Chờ xác nhận', Confirmed: 'Đã xác nhận', Cancelled: 'Đã hủy', Completed: 'Hoàn tất', CheckedIn: 'Đã tiếp nhận', InProgress: 'Đang khám', NoShow: 'Không đến' };
+const labels: Record<string, string> = { Pending: 'Chờ xác nhận', Confirmed: 'Đã xác nhận', Cancelled: 'Đã hủy', Completed: 'Hoàn tất', CheckedIn: 'Đã tiếp nhận', InProgress: 'Đang khám', AwaitingCLS: 'Cận lâm sàng', WaitingReturn: 'Chờ khám lại', Resumed: 'Đang khám lại', NoShow: 'Không đến' };
 const field = 'h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm';
 
 export function StaffAppointmentsPage() {

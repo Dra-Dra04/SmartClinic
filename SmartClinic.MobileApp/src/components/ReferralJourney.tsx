@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { request } from '../api/client';
 
 interface Journey {
-  instruction?: string;
+  stage:string; reported:number; nextId?:string; instruction?: string;
   steps: { id: string; service: string; department: string; room?: string; assigneeName?: string; status: string }[];
 }
 const labels: Record<string, string> = {
@@ -28,12 +28,14 @@ export function ReferralJourney({ visitId, token }: { visitId: string; token: st
     void refresh();
     return () => { live = false; clearTimeout(timer); };
   }, [visitId, token]);
-  if (!error && !journey?.steps.length) return null;
+  if (error) return <Text accessibilityRole="alert">Không cập nhật được lộ trình. Hãy xác nhận phòng với nhân viên trước khi di chuyển.</Text>;
+  if (!journey) return <Text>Đang cập nhật lộ trình…</Text>;
   return <View style={{gap: 8}}>
-    <Text style={{fontWeight: '700'}}>Lộ trình cận lâm sàng</Text>
-    {!!error && <Text accessibilityRole="alert">{error}</Text>}
+    <Text accessibilityLiveRegion="polite" style={{fontWeight:'700', color:'#075985'}}>{journey?.stage}{!!journey?.steps.length && ' · Kết quả '+journey.reported+'/'+journey.steps.length}</Text>
+    {!!journey.nextId && <Text>Chỉ đến phòng của bước hiện tại.</Text>}
     {!!journey?.instruction && <Text style={{color: '#075985'}}>{journey.instruction}</Text>}
-    {journey?.steps.map((step, i) => <View key={step.id}>
+    {journey?.steps.map((step, i) => <View key={step.id} style={{padding:8,borderRadius:8,backgroundColor:step.id===journey.nextId?'#e0f2fe':'#f8fafc'}}>
+      {step.id===journey.nextId && <Text style={{fontWeight:'700',color:'#0369a1'}}>Bước hiện tại</Text>}
       <Text>{i + 1}. {step.service} · {step.department}{step.room && ' · phòng ' + step.room}</Text>
       <Text>{labels[step.status]}{step.assigneeName && ' · BS. ' + step.assigneeName}</Text>
     </View>)}

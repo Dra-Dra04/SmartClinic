@@ -1,5 +1,6 @@
 import { SessionTextInput as TextInput } from '../components/SessionTextInput';
-import React, { useState } from 'react';
+import { loadDoctors, type ClinicDoctor } from '../api/clinic';
+import React, { useEffect, useState } from 'react';
 import {
   ScrollView,
   View,
@@ -10,34 +11,53 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme/colors';
-import { TECHNICAL_SERVICES_PRICE } from '../data/mockData';
+import { loadCatalog, type ClinicalService } from '../api/clinicalServices';
 import { useMobileApp } from '../context/MobileAppContext';
 
 export const PricingScreen: React.FC = () => {
   const { requestStartBooking } = useMobileApp();
   const [search, setSearch] = useState('');
 
-  const filtered = TECHNICAL_SERVICES_PRICE.filter(
-    (s) =>
-      !search ||
-      s.name.toLowerCase().includes(search.toLowerCase()) ||
-      s.code.toLowerCase().includes(search.toLowerCase())
-  );
+  const [doctors, setDoctors] = useState<ClinicDoctor[]>();
+  const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let live = true;
+    loadDoctors().then(rows => { if (live) setDoctors(rows); })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [revision]);
+  const fees = doctors?.filter(d => (d.fullName+' '+(d.departmentName ?? '')).toLowerCase().includes(search.trim().toLowerCase()));
+  const [services,setServices] = useState<ClinicalService[]>();
+  const [types,setTypes] = useState<Record<string,string>>({});
+  const [serviceTab,setServiceTab] = useState(false);
+  const [category,setCategory] = useState('');
+  const [catalogError,setCatalogError] = useState(false);
+  useEffect(()=>{
+    if(!serviceTab) return;
+    let live = true;
+    setServices(undefined); setCatalogError(false);
+    loadCatalog().then(([items,groups])=>{ if(live){setServices(items); setTypes(groups);} })
+      .catch(()=>{if(live)setCatalogError(true);});
+    return ()=>{live=false;};
+  },[revision,serviceTab]);
+  const filtered = services?.filter(s=>(!category||s.serviceType===category) &&
+    [s.name,s.code,s.departmentName].some(v=>v.toLowerCase().includes(search.trim().toLowerCase())));
 
   return (
     <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
       <View style={styles.headerBanner}>
         <Text style={styles.headerTag}>CÔNG KHAI VIỆN PHÍ</Text>
-        <Text style={styles.headerTitle}>Bảng Giá Dịch Vụ Kỹ Thuật</Text>
+        <Text style={styles.headerTitle}>Bảng giá phòng khám</Text>
         <Text style={styles.headerSub}>
-          Áp dụng theo thông tư quy định của Bộ Y Tế & thanh toán Bảo hiểm Y tế trực tiếp.
+          Tra cứu phí khám và đơn giá dịch vụ hiện hành.
         </Text>
 
         <View style={styles.searchBox}>
           <Ionicons name="search" size={16} color={COLORS.textMuted} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Tìm dịch vụ xét nghiệm, siêu âm, khám..."
+            placeholder="Tìm bác sĩ, khoa hoặc dịch vụ"
             placeholderTextColor={COLORS.textMuted}
             value={search}
             onChangeText={setSearch}
@@ -46,37 +66,47 @@ export const PricingScreen: React.FC = () => {
       </View>
 
       <View style={styles.listWrap}>
-        {filtered.map((srv) => (
-          <View key={srv.id} style={styles.card}>
-            <View style={styles.topRow}>
-              <Text style={styles.codeBadge}>{srv.code}</Text>
-              <Text style={styles.catBadge}>{srv.category}</Text>
-            </View>
-
-            <Text style={styles.srvName}>{srv.name}</Text>
-
-            <View style={styles.priceGrid}>
-              <View style={styles.priceBoxBhyt}>
-                <Text style={styles.priceLabel}>Giá thanh toán BHYT</Text>
-                <Text style={styles.bhytVal}>{srv.bhytPrice.toLocaleString('vi-VN')} đ</Text>
+        <View style={styles.topRow}>
+          {['Giá khám bác sĩ','Giá dịch vụ'].map((label,i)=><TouchableOpacity key={label}
+            accessibilityState={{selected:serviceTab===!!i}} style={[styles.tab,serviceTab===!!i?styles.bookSmallBtn:styles.priceBoxService]}
+            onPress={()=>{setServiceTab(!!i);setSearch('');}}>
+            <Text style={serviceTab===!!i?styles.bookSmallBtnText:styles.serviceVal}>{label}</Text>
+          </TouchableOpacity>)}
+        </View>
+        <TouchableOpacity style={{paddingVertical:12}} onPress={()=>{setFailed(false);setDoctors(undefined);setRevision(x=>x+1);}}>
+          <Text style={styles.serviceVal}>Tải lại bảng giá</Text>
+        </TouchableOpacity>
+        {!serviceTab && <>
+        {failed ? <Text>Không tải được giá khám. Vui lòng thử lại.</Text> : !fees ? <Text>Đang tải…</Text> :
+          !fees.length ? <Text>Không có bác sĩ phù hợp.</Text> : fees.map(d =>
+            <View key={d.id} style={styles.card}>
+              <Text style={styles.srvName}>{d.title} {d.fullName}</Text>
+              <Text>{d.departmentName}</Text>
+              <View style={styles.bottomRow}>
+                <Text style={styles.serviceVal}>{d.consultationFee.toLocaleString('vi-VN')} đ</Text>
+                {d.acceptingBookings ? <TouchableOpacity style={styles.bookSmallBtn} onPress={() => requestStartBooking({
+                  id:d.id,fullName:d.fullName,title:d.title??'',specialtyId:String(d.departmentId),specialtyName:d.departmentName,
+                  roomNumber:'',experienceYears:0,rating:0,reviewCount:0,avatarUrl:'',bio:d.bio??'',availableDays:[]
+                })}><Text style={styles.bookSmallBtnText}>Đặt lịch →</Text></TouchableOpacity> : <Text>Tạm ngừng</Text>}
               </View>
-              <View style={styles.priceBoxService}>
-                <Text style={styles.priceLabel}>Giá khám theo yêu cầu</Text>
-                <Text style={styles.serviceVal}>{srv.servicePrice.toLocaleString('vi-VN')} đ</Text>
-              </View>
-            </View>
-
-            <View style={styles.bottomRow}>
-              <Text style={styles.timeText}>⏱ Thời gian trả KQ: {srv.turnaroundTime}</Text>
-              <TouchableOpacity
-                style={styles.bookSmallBtn}
-                onPress={() => requestStartBooking()}
-              >
-                <Text style={styles.bookSmallBtnText}>Đặt lịch →</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ))}
+            </View>)}
+        </>}
+        {serviceTab && <>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:8,paddingBottom:12}}>
+            {Object.entries({'':'Tất cả',...types}).map(([key,label])=>
+              <TouchableOpacity key={key} style={category===key?styles.bookSmallBtn:styles.priceBoxService} onPress={()=>setCategory(key)}>
+                <Text style={category===key?styles.bookSmallBtnText:styles.serviceVal}>{label}</Text>
+              </TouchableOpacity>)}
+          </ScrollView>
+          {catalogError?<Text>Không tải được dịch vụ. Vui lòng thử lại.</Text>:!filtered?<Text>Đang tải…</Text>:
+            !filtered.length?<Text>Không có dịch vụ phù hợp.</Text>:filtered.map(s=>
+              <View key={s.id} style={styles.card}>
+                <View style={styles.topRow}><Text style={styles.codeBadge}>{s.code}</Text><Text style={styles.catBadge}>{types[s.serviceType]}</Text></View>
+                <Text style={styles.srvName}>{s.name}</Text>
+                <Text style={styles.priceLabel}>{s.departmentName}</Text>
+                <Text style={styles.serviceVal}>{s.price==null?'Chưa cập nhật':s.price===0?'Miễn phí':s.price.toLocaleString('vi-VN')+' ₫'}</Text>
+              </View>)}
+        </>}
       </View>
     </ScrollView>
   );
@@ -133,6 +163,13 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     marginBottom: 12,
   },
+  tab: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginHorizontal: 3,
+    minHeight: 40,
+  },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -158,19 +195,8 @@ const styles = StyleSheet.create({
     color: COLORS.textMain,
     marginBottom: 10,
   },
-  priceGrid: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 10,
-  },
-  priceBoxBhyt: {
-    flex: 1,
-    backgroundColor: COLORS.emeraldLight,
-    padding: 8,
-    borderRadius: 8,
-  },
   priceBoxService: {
-    flex: 1,
+    justifyContent: 'center',
     backgroundColor: COLORS.primarySoftBg,
     padding: 8,
     borderRadius: 8,

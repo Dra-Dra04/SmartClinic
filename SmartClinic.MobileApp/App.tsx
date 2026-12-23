@@ -21,7 +21,7 @@ import { AIChatScreen } from './src/screens/AIChatScreen';
 import { MobileTabName } from './src/types';
 
 const MainMobileShell: React.FC = () => {
-  const { activeTab, setActiveTab, requestStartBooking, recordActivity, sessionNotice } = useMobileApp();
+  const { currentUser, activeTab, setActiveTab, requestStartBooking, recordActivity, sessionNotice } = useMobileApp();
 
   const isChatOpen = activeTab === 'ai-chat';
   useEffect(() => {
@@ -56,7 +56,7 @@ const MainMobileShell: React.FC = () => {
         {activeTab === 'doctors' && <ClinicDoctorsScreen />}
         {activeTab === 'pricing' && <PricingScreen />}
         {activeTab === 'booking' && <ClinicBookingScreen />}
-        {activeTab === 'visits' && <ClinicVisitsScreen />}
+        {activeTab === 'visits' && <ClinicVisitsScreen key={currentUser.id} />}
         {activeTab === 'profile' && <ProfileScreen />}
         {activeTab === 'ai-chat' && <AIChatScreen />}
 

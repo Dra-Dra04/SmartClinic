@@ -59,7 +59,7 @@ public sealed class AuthController(IAuthService authService, ApplicationDbContex
             HttpOnly = true, Secure = true, SameSite = SameSiteMode.None, Path = "/api/auth",
             Expires = DateTime.SpecifyKind(session.ExpiresAt, DateTimeKind.Utc)
         });
-        return Ok(new { login.UserId, login.Email, login.Role, login.DoctorWorkspace, login.AccessToken,
+        return Ok(new { login.UserId, login.Email, login.Role, login.DoctorWorkspace, login.FullName, login.HasPhoto, login.AccessToken,
             login.AccessTokenExpiresAtUtc, sessionId = session.Id, refreshToken = native ? secret : null,
             idleUntilUtc = DateTime.SpecifyKind(session.IdleUntilUtc!.Value, DateTimeKind.Utc),
             expiresAtUtc = DateTime.SpecifyKind(session.ExpiresAt, DateTimeKind.Utc) });

@@ -33,7 +33,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({ children, onOp
   const isReceptionist = activeRole === 'receptionist';
   const isDoctor = activeRole === 'doctor_primary' || activeRole === 'doctor_imaging';
   const isAdmin = activeRole === 'admin';
-  const hasScrollableTable = (isReceptionist && !isDemo) || isAdmin && ['departments', 'doctors', 'schedules', 'user_management', 'news_management', 'rag_kb', 'master_data', 'audit_logs', 'appointments'].includes(currentWorkspaceNav);
+  const hasScrollableTable = (isReceptionist && !isDemo) || isAdmin && ['departments', 'doctors', 'services', 'schedules', 'user_management', 'news_management', 'rag_kb', 'master_data', 'audit_logs', 'appointments'].includes(currentWorkspaceNav);
 
   // Navigation Items per Role
   const receptionistMenu = [
@@ -55,6 +55,9 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({ children, onOp
     ...(!isDemo ? [
       { id: 'departments', label: 'Quản lý Khoa', icon: <Database className="w-4 h-4" /> },
       { id: 'doctors', label: 'Quản lý Hồ sơ Bác sĩ', icon: <Stethoscope className="w-4 h-4" /> },
+      { id: 'services', label: 'Quản lý dịch vụ y tế', icon: <Database className="w-4 h-4" /> },
+      { id: 'rooms', label: 'Theo dõi phòng khám', icon: <CalendarCheck className="w-4 h-4" /> },
+      { id: 'usage', label: 'Thống kê cận lâm sàng', icon: <BarChart3 className="w-4 h-4" /> },
       { id: 'schedules', label: 'Quản lý Ca khám', icon: <CalendarCheck className="w-4 h-4" /> },
     ] : []),
     { id: 'rag_kb', label: 'Quản trị Kho tri thức RAG', icon: <Sparkles className="w-4 h-4" /> },
@@ -73,7 +76,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({ children, onOp
     <div className="flex flex-1 min-h-0 overflow-hidden bg-[#F4F6F8] text-slate-800">
       
       {/* 1. FIXED LEFT SIDEBAR (260px) */}
-      <aside className="w-[260px] flex-shrink-0 bg-white border-r border-slate-200/90 flex min-h-0 flex-col overflow-hidden shadow-xs z-30">
+      {!isDoctor && <aside className="w-[260px] flex-shrink-0 bg-white border-r border-slate-200/90 flex min-h-0 flex-col overflow-hidden shadow-xs z-30">
         
         {/* Top Branding & Context Section */}
         <div className="flex-1 min-h-0 overflow-y-auto">
@@ -81,49 +84,9 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({ children, onOp
           <div className="p-4 border-b border-slate-100">
             <HospitalBrand compact />
             <p className="mt-1 pl-[50px] text-[10px] text-slate-400">
-              {isReceptionist ? 'Phân hệ Tiếp đón Lễ tân' : isDoctor ? 'Phân hệ Lâm sàng EMR' : 'Trung tâm Quản trị'}
+              {isReceptionist ? 'Phân hệ Tiếp đón Lễ tân' : 'Trung tâm Quản trị'}
             </p>
           </div>
-
-          {/* DOCTOR CONTEXT SWITCHER: On top of Doctor Sidebar! */}
-          {isDoctor && isDemo && (
-            <div className="p-3 bg-slate-50 border-b border-slate-200/80">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block mb-1.5">
-                Ngữ cảnh Bác sĩ đăng nhập
-              </span>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setActiveDoctorId('DOC-01')}
-                  className={`p-2 rounded-xl text-left transition flex flex-col ${
-                    activeDoctorId === 'DOC-01'
-                      ? 'bg-[#0084c7] text-white shadow-xs ring-1 ring-blue-300'
-                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <span className="text-[11px] font-bold">BS. Tuấn</span>
-                  <span className={`text-[9px] ${activeDoctorId === 'DOC-01' ? 'text-blue-100' : 'text-slate-500'}`}>
-                    Khám chính (DOC-01)
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveDoctorId('DOC-02')}
-                  className={`p-2 rounded-xl text-left transition flex flex-col ${
-                    activeDoctorId === 'DOC-02'
-                      ? 'bg-purple-600 text-white shadow-xs ring-1 ring-purple-300'
-                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <span className="text-[11px] font-bold">BS. Hoàng</span>
-                  <span className={`text-[9px] ${activeDoctorId === 'DOC-02' ? 'text-purple-100' : 'text-slate-500'}`}>
-                    Cận lâm sàng (DOC-02)
-                  </span>
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* Navigation Menu */}
           <nav className="p-3 space-y-1">
@@ -155,9 +118,9 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({ children, onOp
           <div className="flex items-center gap-2.5 p-2 bg-white rounded-xl border border-slate-200/80">
             <AccountAvatar src={currentUser.avatarUrl} className="size-8 rounded-lg" />
             <div className="flex-1 min-w-0">
-              <h4 className="text-xs font-bold text-slate-900 truncate">{currentUser.fullName}</h4>
+              <h4 title={currentUser.fullName} className="text-xs font-bold text-slate-900 truncate">{currentUser.fullName}</h4>
               <p className="text-[10px] text-[#0072bc] font-semibold truncate">
-                {isReceptionist ? 'Lễ tân tiếp đón' : isDoctor ? `Bác sĩ (${activeDoctorId})` : 'Quản trị viên'}
+                {isReceptionist ? 'Lễ tân tiếp đón' : 'Quản trị viên'}
               </p>
             </div>
           </div>
@@ -176,18 +139,44 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({ children, onOp
           </button>
         </div>
 
-      </aside>
+      </aside>}
 
       {/* 2. RIGHT WORKSPACE CONTENT VIEWPORT */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         
-        {/* THIN TOPBAR */}
+        {isDoctor ? (
+          <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+            <HospitalBrand />
+            {isDemo && <div className="flex flex-wrap gap-2 text-xs">
+              <select aria-label="Bác sĩ demo" className="rounded-lg border border-slate-200 p-2"
+                value={activeDoctorId} onChange={e => setActiveDoctorId(e.target.value as typeof activeDoctorId)}>
+                <option value="DOC-01">DOC-01 · Tiêu hóa</option>
+                <option value="DOC-02">DOC-02 · CĐHA</option>
+              </select>
+              <select aria-label="Bàn làm việc demo" className="rounded-lg border border-slate-200 p-2"
+                value={currentWorkspaceNav} onChange={e => setWorkspaceNav(e.target.value)}>
+                {doctorMenu.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select>
+            </div>}
+            <div className="ml-auto flex min-w-0 items-center gap-3 text-xs">
+              <AccountAvatar src={currentUser?.avatarUrl} className="size-10 shrink-0 rounded-full" />
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold">{currentUser?.fullName}</div>
+                <div className="text-[#0084c7]">Bác sĩ {activeDoctorId && `(${activeDoctorId})`}</div>
+              </div>
+              <button type="button" onClick={() => isDemo ? setDemoState(1) : logout()}
+                className="flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 font-semibold text-slate-600 hover:bg-slate-100">
+                <LogOut className="size-4" />{isDemo ? 'Thoát phiên demo' : 'Đăng xuất'}
+              </button>
+            </div>
+          </header>
+        ) : (
         <header className="h-12 bg-white border-b border-slate-200/80 px-6 flex items-center justify-between gap-4 flex-shrink-0">
           
           {/* Left Breadcrumb */}
           <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
             <span className="font-bold text-slate-800">
-              {isReceptionist ? 'Bàn Lễ tân' : isDoctor ? `Bàn khám ${activeDoctorId}` : 'Quản trị Hệ thống'}
+              {isReceptionist ? 'Bàn Lễ tân' : 'Quản trị Hệ thống'}
             </span>
             <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
             <span className="text-[#005a8b] font-bold capitalize">
@@ -198,11 +187,12 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({ children, onOp
           {/* Right Status Badges */}
           <div className="flex items-center gap-3 text-xs">
             <div className="text-slate-500 text-[11px]">
-              {isDoctor && !isDemo ? currentUser?.fullName : <>Phòng khám: <strong>{isDoctor ? (activeDoctorId === 'DOC-01' ? 'P.102 Tiêu hóa' : 'P.204 CĐHA') : 'Khu vực Tiếp đón'}</strong></>}
+              Phòng khám: <strong>Khu vực Tiếp đón</strong>
             </div>
           </div>
 
         </header>
+        )}
 
         {/* WORKSPACE MAIN BODY */}
         <div className={`flex-1 min-h-0 p-6 ${hasScrollableTable ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'}`}>

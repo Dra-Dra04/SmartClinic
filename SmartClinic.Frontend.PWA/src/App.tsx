@@ -16,6 +16,7 @@ import { ClinicDoctors } from './components/portal/ClinicDoctors';
 import { ClinicBooking, ClinicAppointments } from './components/portal/ClinicBooking';
 import { BookingWizardPage } from './components/portal/BookingWizardPage';
 import { OnboardingProfilePage } from './components/portal/OnboardingProfilePage';
+import { DoctorFees } from './components/portal/DoctorFees';
 import { PatientVisitsPage } from './components/portal/PatientVisitsPage';
 import { SpecialtyDetailTemplate } from './components/portal/templates/SpecialtyDetailTemplate';
 import { DoctorsDirectoryTemplate } from './components/portal/templates/DoctorsDirectoryTemplate';
@@ -32,7 +33,7 @@ import { Doctor, Specialty } from './types';
 export default function App() {
   const [sessionNotice, setSessionNotice] = useState('');
   useEffect(() => watchSession(setSessionNotice), []);
-  const { activeRole, isDemo, isInitializing, initializeAuth, logout, enterDemo, exitDemo, isLoading, profileLoading, error } = useAuthStore();
+  const { currentUser, activeRole, isDemo, isInitializing, initializeAuth, logout, enterDemo, exitDemo, isLoading, profileLoading, error } = useAuthStore();
   useEffect(() => {
     void initializeAuth();
     const expired = () => { logout(); useAuthStore.setState({ error: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' }); };
@@ -130,10 +131,8 @@ export default function App() {
 
           {/* Template 4: Pricing & Clinical Services Table View */}
           {currentPortalNav === 'pricing' && (
-            <PricingServicesTemplate
-              onBack={() => setPortalNav('home')}
-              onBookService={() => handleOpenBooking()}
-            />
+            !isDemo ? <DoctorFees onBook={openClinicBooking}/> :
+              <PricingServicesTemplate onBack={()=>setPortalNav('home')} onBookService={()=>handleOpenBooking()}/>
           )}
 
           {/* Template 5: Booking 3-Step Wizard with Login Prompt / Onboarding Gate & Overbooking Guard */}
@@ -149,7 +148,7 @@ export default function App() {
           {/* Template 6: Patient Medical Visits, 5-Step Live Stepper & EMR Prescriptions */}
           {currentPortalNav === 'my-visits' && (
             <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-              {!isDemo ? <ClinicAppointments/> : <PatientVisitsPage />}
+              {!isDemo ? <ClinicAppointments key={currentUser.id}/> : <PatientVisitsPage />}
             </div>
           )}
 

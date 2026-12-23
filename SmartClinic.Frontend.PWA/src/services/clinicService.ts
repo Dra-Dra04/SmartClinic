@@ -5,9 +5,9 @@ export interface ClinicDoctor {
   title: string; position: string; bio: string; expertise: string; education: string; workHistory: string; certificates: string;
   consultationFee: number; isPublished: boolean; isFeatured: boolean; acceptingBookings: boolean; sortOrder: number; hasPhoto: boolean;
 }
-export interface Schedule { id: string; doctorId: string; doctorName: string; startTime: string; endTime: string; room: string; slotMinutes: number; isActive: boolean; booked: number; totalSlots: number; hasAppointments: boolean }
+export interface Schedule { departmentId: number | null; id: string; doctorId: string; doctorName: string; startTime: string; endTime: string; room: string; slotMinutes: number; isActive: boolean; booked: number; totalSlots: number; hasAppointments: boolean }
 export interface Slot { id: string; startTime: string; endTime: string; room: string }
-export interface ClinicAppointment { doctorId: string;  id: string; status: string; symptom: string; startTime: string; endTime: string; doctorName: string; departmentName: string }
+export interface ClinicAppointment { room?: string | null; doctorId: string;  id: string; status: string; symptom: string; startTime: string; endTime: string; doctorName: string; departmentName: string }
 export const clinicService = {
   departments: async () => (await api.get<Department[]>('/clinic/departments')).data,
   saveDepartment: async (data: Partial<Department>) => data.id ? api.put('/clinic/departments/'+data.id,data) : api.post('/clinic/departments',data),
